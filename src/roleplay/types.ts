@@ -90,6 +90,8 @@ export interface GainEnvelopePoint {
   gainDb: number;
 }
 
+export type ClipKind = "clip" | "pause";
+
 export interface TimelineClip {
   id: string;
   trackId: string;
@@ -103,6 +105,30 @@ export interface TimelineClip {
   fadeInSec: number;
   fadeOutSec: number;
   gainEnvelope: GainEnvelopePoint[];
+  kind?: ClipKind;
+}
+
+export function makePauseClip(
+  trackId: string,
+  startSec: number,
+  durationSec: number,
+): TimelineClip {
+  return {
+    id:
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `pause-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    trackId,
+    sourcePath: "",
+    startSec,
+    offsetSec: 0,
+    durationSec,
+    gainDb: 0,
+    fadeInSec: 0,
+    fadeOutSec: 0,
+    gainEnvelope: [],
+    kind: "pause",
+  };
 }
 
 export interface RoleplayTimeline {
@@ -149,24 +175,32 @@ export function normalizeTimeline(raw: unknown): RoleplayTimeline {
     effects: (Array.isArray(t.effects) ? t.effects : []) as TrackEffect[],
   }));
 
-  const clips = (o.clips as Record<string, unknown>[]).map((c) => ({
-    id: String(c.id ?? crypto.randomUUID()),
-    trackId: String(c.trackId ?? c.track_id ?? ""),
-    segmentId: (c.segmentId ?? c.segment_id) as string | undefined,
-    sourcePath: String(c.sourcePath ?? c.source_path ?? ""),
-    generationId: (c.generationId ?? c.generation_id) as string | undefined,
-    startSec: Number(c.startSec ?? c.start_sec ?? 0),
-    offsetSec: Number(c.offsetSec ?? c.offset_sec ?? 0),
-    durationSec: Math.max(0.1, Number(c.durationSec ?? c.duration_sec ?? 1)),
-    gainDb: Number(c.gainDb ?? c.gain_db ?? 0),
-    fadeInSec: Number(c.fadeInSec ?? c.fade_in_sec ?? 0),
-    fadeOutSec: Number(c.fadeOutSec ?? c.fade_out_sec ?? 0),
-    gainEnvelope: (Array.isArray(c.gain_envelope)
-      ? c.gain_envelope
-      : Array.isArray(c.gainEnvelope)
-        ? c.gainEnvelope
-        : []) as GainEnvelopePoint[],
-  }));
+  const clips = (o.clips as Record<string, unknown>[]).map((c) => {
+      const rawKind = c.kind as string | undefined;
+      const kind: ClipKind = rawKind === "pause" ? "pause" : "clip";
+      const isPause = kind === "pause";
+      return {
+        id: String(c.id ?? crypto.randomUUID()),
+        trackId: String(c.trackId ?? c.track_id ?? ""),
+        segmentId: isPause ? undefined : ((c.segmentId ?? c.segment_id) as string | undefined),
+        sourcePath: isPause ? "" : String(c.sourcePath ?? c.source_path ?? ""),
+        generationId: isPause
+          ? undefined
+          : ((c.generationId ?? c.generation_id) as string | undefined),
+        startSec: Number(c.startSec ?? c.start_sec ?? 0),
+        offsetSec: isPause ? 0 : Number(c.offsetSec ?? c.offset_sec ?? 0),
+        durationSec: Math.max(0.1, Number(c.durationSec ?? c.duration_sec ?? 1)),
+        gainDb: Number(c.gainDb ?? c.gain_db ?? 0),
+        fadeInSec: Number(c.fadeInSec ?? c.fade_in_sec ?? 0),
+        fadeOutSec: Number(c.fadeOutSec ?? c.fade_out_sec ?? 0),
+        gainEnvelope: (Array.isArray(c.gain_envelope)
+          ? c.gain_envelope
+          : Array.isArray(c.gainEnvelope)
+            ? c.gainEnvelope
+            : []) as GainEnvelopePoint[],
+        kind,
+      };
+    });
 
   return { tracks, clips };
 }
@@ -190,20 +224,24 @@ export function timelineToJson(timeline: RoleplayTimeline): string {
       solo: t.solo,
       effects: t.effects,
     })),
-    clips: timeline.clips.map((c) => ({
-      id: c.id,
-      track_id: c.trackId,
-      segment_id: c.segmentId ?? null,
-      source_path: c.sourcePath,
-      generation_id: c.generationId ?? null,
-      start_sec: c.startSec,
-      offset_sec: c.offsetSec,
-      duration_sec: c.durationSec,
-      gain_db: c.gainDb,
-      fade_in_sec: c.fadeInSec,
-      fade_out_sec: c.fadeOutSec,
-      gain_envelope: c.gainEnvelope,
-    })),
+    clips: timeline.clips.map((c) => {
+          const isPause = c.kind === "pause";
+          return {
+            id: c.id,
+            track_id: c.trackId,
+            segment_id: isPause ? null : (c.segmentId ?? null),
+            source_path: isPause ? "" : c.sourcePath,
+            generation_id: isPause ? null : (c.generationId ?? null),
+            start_sec: c.startSec,
+            offset_sec: isPause ? 0 : c.offsetSec,
+            duration_sec: c.durationSec,
+            gain_db: c.gainDb,
+            fade_in_sec: c.fadeInSec,
+            fade_out_sec: c.fadeOutSec,
+            gain_envelope: c.gainEnvelope,
+            kind: c.kind ?? "clip",
+          };
+        }),
   });
 }
 
