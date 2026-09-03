@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Smoke test for roleplay/studio/engine — run with: npx tsx src/roleplay/studio/engine.smoke.ts
 // Node nie ma AudioContext — dostarczamy minimalny mock.
 

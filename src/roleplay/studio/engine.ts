@@ -246,8 +246,13 @@ export class StudioEngine {
   }
 
   getTimelineEnd(timeline: RoleplayTimeline): number {
-    return timeline.clips.reduce((m, c) => Math.max(m, c.startSec + c.durationSec), 0);
-  }
+      return timeline.clips.reduce((m, c) => Math.max(m, c.startSec + c.durationSec), 0);
+    }
+
+    /** Seek = restart play() z nowej pozycji. UI używa zamiast wywoływać play() bezpośrednio. */
+    async seek(timeline: RoleplayTimeline, toSec: number): Promise<void> {
+      await this.play(timeline, toSec);
+    }
 
   async renderOffline(timeline: RoleplayTimeline, sampleRate = 44100): Promise<AudioBuffer> {
     const duration = this.getTimelineEnd(timeline) + 0.5;

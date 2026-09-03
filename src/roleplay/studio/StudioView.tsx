@@ -490,6 +490,21 @@ export default function StudioView({
     setPlaying(false);
   };
 
+  const handleSeek = useCallback(
+    (sec: number) => {
+      const end = engine.getTimelineEnd(timeline);
+      const clamped = Math.max(0, Math.min(end, sec));
+      setCursorSec(clamped);
+      if (playingRef.current && engineRef.current) {
+        void engine.seek(timeline, clamped).then(() => {
+          playingRef.current = true;
+          setPlaying(true);
+        });
+      }
+    },
+    [engine, timeline],
+  );
+
   const handleImport = async () => {
     const picked = await open({
       multiple: false,
@@ -742,11 +757,12 @@ export default function StudioView({
             onScroll={() => syncScroll("ruler")}
           >
             <TimeRuler
-              pxPerSec={pxPerSec}
-              durationSec={timelineEnd + 2}
-              cursorSec={cursorSec}
-              width={timelineWidth}
-            />
+                          pxPerSec={pxPerSec}
+                          durationSec={timelineEnd + 2}
+                          cursorSec={cursorSec}
+                          width={timelineWidth}
+                          onSeek={handleSeek}
+                        />
           </div>
           <div
             ref={timelineScrollRef}

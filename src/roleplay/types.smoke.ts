@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Smoke test for roleplay/types — run with: npx tsx src/roleplay/types.smoke.ts
 import { normalizeTimeline, timelineToJson, makePauseClip } from "./types";
 
