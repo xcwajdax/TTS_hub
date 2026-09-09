@@ -183,6 +183,111 @@ pub fn roleplay_regenerate_segment(
         .map_err(err)
 }
 
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+struct StoredTimelineClip {
+    id: String,
+    #[serde(alias = "trackId")]
+    track_id: String,
+    #[serde(default, alias = "segmentId")]
+    segment_id: Option<String>,
+    #[serde(default)]
+    source_path: String,
+    #[serde(default)]
+    generation_id: Option<String>,
+    #[serde(default, alias = "startSec")]
+    start_sec: f64,
+    #[serde(default, alias = "offsetSec")]
+    offset_sec: f64,
+    #[serde(default, alias = "durationSec")]
+    duration_sec: f64,
+    #[serde(default = "default_gain")]
+    gain_db: f32,
+    #[serde(default, alias = "fadeInSec")]
+    fade_in_sec: f64,
+    #[serde(default, alias = "fadeOutSec")]
+    fade_out_sec: f64,
+    #[serde(default, alias = "gainEnvelope")]
+    gain_envelope: Vec<serde_json::Value>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+struct StoredTimelineTrack {
+    id: String,
+    name: String,
+    #[serde(default, alias = "voiceProfileId")]
+    voice_profile_id: Option<String>,
+    #[serde(default = "default_gain")]
+    gain_db: f32,
+    #[serde(default)]
+    muted: bool,
+    #[serde(default)]
+    solo: bool,
+    #[serde(default)]
+    effects: Vec<serde_json::Value>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+struct StoredTimeline {
+    #[serde(default)]
+    tracks: Vec<StoredTimelineTrack>,
+    #[serde(default)]
+    clips: Vec<StoredTimelineClip>,
+}
+
+fn default_gain() -> f32 {
+    0.0
+}
+
+#[tauri::command]
+pub fn roleplay_delete_clip(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+    clip_id: String,
+) -> Result<RoleplayProject, String> {
+    let mut project = state
+        .db
+        .roleplay_get_project(&project_id)
+        .map_err(err)?
+        .ok_or_else(|| "projekt nie istnieje".to_string())?;
+
+    let mut stored: StoredTimeline =
+        serde_json::from_str(&project.timeline_json).unwrap_or_default();
+
+    let removed = stored.clips.iter().find(|c| c.id == clip_id).cloned();
+    let before = stored.clips.len();
+    stored.clips.retain(|c| c.id != clip_id);
+    if stored.clips.len() == before {
+        return Err(format!("klip {clip_id} nie istnieje"));
+    }
+
+    if let Some(removed) = removed {
+        if let Some(seg_id) = removed.segment_id.as_ref() {
+            if let Some(seg) = project.segments.iter_mut().find(|s| s.id == *seg_id) {
+                seg.status = SEG_STATUS_PENDING.to_string();
+                seg.generation_id = None;
+                seg.error = None;
+                state.db.roleplay_update_segment(seg).map_err(err)?;
+            }
+        }
+    }
+
+    let new_json = serde_json::to_string(&stored).map_err(err)?;
+    state
+        .db
+        .roleplay_update_timeline(&project_id, &new_json)
+        .map_err(err)?;
+
+    state
+        .db
+        .roleplay_get_project(&project_id)
+        .map_err(err)?
+        .ok_or_else(|| "projekt nie istnieje".to_string())
+}
+
 #[tauri::command]
 pub async fn roleplay_import_audio(
     state: State<'_, Arc<AppState>>,
@@ -348,7 +453,7 @@ pub async fn roleplay_export_mp4(
         karaoke_enabled: true,
         ..Default::default()
     };
-    apply_template_to_opts(&mut opts, &template, None);
+    apply_template_to_opts(&mut opts, &template, None, None);
 
     let audio_c = audio.clone();
     let cover_c = cover.clone();
@@ -541,9 +646,15 @@ pub fn build_generate_req_from_profile(
         // (and any chat bubble, when the segment is replayed through the
         // chat window) carries the badge back to the same profile.
         voice_profile_id: Some(profile.id.clone()),
-        context_label: None,
-    }
-}
+                context_label: None,
+                // === subtitle granularity (2026-09-09) ===
+                // Roleplay segments currently don't surface granularity controls.
+                // Default to None (=> "word" merge) to preserve the existing
+                // behaviour; future scope: expose per-segment granularity via
+                // the segment editor.
+                subtitle_granularity: None,
+            }
+        }
 
 pub fn resolve_voice_profile(
     state: &AppState,

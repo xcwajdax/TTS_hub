@@ -141,9 +141,25 @@ pub struct GenerateReq {
     #[serde(default)]
     pub voice_profile_id: Option<String>,
     /// Optional human label for project/session context (badge in history; not the title).
-    #[serde(default)]
-    pub context_label: Option<String>,
-}
+        #[serde(default)]
+        pub context_label: Option<String>,
+        // === subtitle granularity (2026-09-09) — additive, optional ===
+        /// Controls how the subtitle sidecar (and the SRT that gets written next
+        /// to it) is generated. Free-form string so we can add new granularities
+        /// (eg. `character`, `phoneme-batch`) without a schema change. Recognised
+        /// values:
+        /// - `"word"` (default when omitted or unknown) — merge MiniMax's per-phoneme
+        ///   tokens into whole-word cues via `minimax_subtitles::merge_subwords_to_words`.
+        ///   This is what the Composer modal "Czasy słów" expects.
+        /// - `"phoneme"` — keep MiniMax's raw per-token stream verbatim; useful for
+        ///   per-syllable karaoke fill (`\kf` gold-fill in the karaoke ASS export).
+        /// - `"off"` — skip the SRT sidecar entirely. JSON sidecar is still
+        ///   written so the rest of the pipeline (avatar, video render) keeps
+        ///   working from the data it can still derive.
+        /// Any other value (or `None`) falls back to `"word"`.
+        #[serde(default)]
+        pub subtitle_granularity: Option<String>,
+    }
 
 /// Where a generation came from — populated by external callers (Telegram
 /// bot, future Discord/WhatsApp bots, webhook handlers, CLI) when they

@@ -371,12 +371,17 @@ pub fn build_generate_req(
         // Desktop UI does not currently set an origin block.
         origin: None,
         // === voice-profile attribution (2026-06-09) ===
-        // Quick hotkey path uses the preset's optional `voice_profile_id`
-        // so history items carry the badge back to the saved profile.
-        voice_profile_id: preset.voice_profile_id.clone(),
-        context_label: None,
-    }
-}
+                // Quick hotkey path uses the preset's optional `voice_profile_id`
+                // so history items carry the badge back to the saved profile.
+                voice_profile_id: preset.voice_profile_id.clone(),
+                context_label: None,
+                // === subtitle granularity (2026-09-09) ===
+                // Quick hotkeys don't surface granularity controls in the desktop
+                // UI. Default to None (=> "word" merge) to preserve the existing
+                // behaviour for already-bookmarked shortcuts.
+                subtitle_granularity: None,
+            }
+        }
 
 fn resolve_filter_preset(
     settings: &AppSettings,

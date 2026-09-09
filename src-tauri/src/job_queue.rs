@@ -468,26 +468,52 @@ impl JobQueue {
                             let sub_path = temp_dir.join(format!("{id}_subtitles.json"));
                             let _ = std::fs::write(&sub_path, sub);
 
-                            // Also write a sibling .srt sidecar so the Composer UI
-                            // "Zapisz SRT" button has something to grab without going
-                            // through the JSON→SRT converter on the hot path. We
-                            // measure duration via ffprobe so per-word timings line
-                            // up with the actual audio. Any failure here is
-                            // non-fatal: the JSON sidecar is still authoritative and
-                            // `format_srt()` can be regenerated later from JSON.
-                            if let Ok(duration_ms) =
-                                crate::video_export::probe_audio_duration_ms(&written.path)
-                            {
-                                let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
-                                if let Ok(words) = parsed {
-                                    // MiniMax ships per-phoneme tokens in `timestamped_words`
-                                    // even when Word granularity is requested (eg. "Słuchajcie,"
-                                    // comes back as S / ł / u / cha / j / c / ie / ,). Merge
-                                    // them on whitespace boundaries so the SRT/JSON consumers
-                                    // see one cue per whole word, not 8 cues per word.
-                                    let words = merge_subwords_to_words(&words);
-                                    let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
-                                    let _ = std::fs::write(&srt_path, format_srt(&words));
+                            // Subtitle granularity is opted-in via `req.subtitle_granularity`:
+                            // - "off"     → no SRT sidecar at all (JSON only).
+                            // - "phoneme" → keep raw per-token stream (karaoke-friendly).
+                            // - "word" or None (default) → merge into whole-word cues.
+                            //
+                            // We always write the JSON sidecar — it is the raw input that
+                            // downstream consumers (avatar/MP4, future re-exporters) read
+                            // from. Only the SRT format-on-disk is granular.
+                            let granularity = req
+                                .subtitle_granularity
+                                .as_deref()
+                                .map(str::trim)
+                                .map(str::to_ascii_lowercase);
+                            let write_srt = match granularity.as_deref() {
+                                Some("off") => false,
+                                _ => true,
+                            };
+
+                            if write_srt {
+                                // Also write a sibling .srt sidecar so the Composer UI
+                                // "Zapisz SRT" button has something to grab without going
+                                // through the JSON→SRT converter on the hot path. We
+                                // measure duration via ffprobe so per-word timings line
+                                // up with the actual audio. Any failure here is
+                                // non-fatal: the JSON sidecar is still authoritative and
+                                // `format_srt()` can be regenerated later from JSON.
+                                if let Ok(duration_ms) =
+                                    crate::video_export::probe_audio_duration_ms(&written.path)
+                                {
+                                    let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+                                    if let Ok(words) = parsed {
+                                        // Whole-word merge is the default. Phoneme mode
+                                        // (or any unrecognised value besides "off")
+                                        // skips merge and emits each raw sub-token verbatim.
+                                        let merge_words = match granularity.as_deref() {
+                                            Some("phoneme") => false,
+                                            _ => true,
+                                        };
+                                        let words = if merge_words {
+                                            merge_subwords_to_words(&words)
+                                        } else {
+                                            words
+                                        };
+                                        let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
+                                        let _ = std::fs::write(&srt_path, format_srt(&words));
+                                    }
                                 }
                             }
 
@@ -495,6 +521,8 @@ impl JobQueue {
                             // The flag is purely advisory — the sidecar on disk remains
                             // the source of truth — but it powers the "Czasy słów" toggle
                             // and the "Zapisz SRT/JSON" button enablement in history.
+                            // When granularity="off" we still flip the flag (JSON exists),
+                            // so the UI knows JSON is fetchable even when SRT is not.
                             let _ = state.db.set_generation_has_subtitles(id, true);
                         }
 
