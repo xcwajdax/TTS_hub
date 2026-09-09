@@ -17,6 +17,7 @@ use crate::minimax::{
     model_from_id, resolve_minimax_options, MinimaxClonedVoice, MinimaxClient,
     MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE,
 };
+use crate::minimax_subtitles::{format_srt, parse_minimax_subtitles_with_duration};
 use crate::state::AppState;
 use crate::voicebox::{hub_phase_for_vb_status, is_allowed_pl_engine, parse_voicebox_model, VoiceBoxGenerateOutcome};
 
@@ -464,9 +465,26 @@ impl JobQueue {
                 .map_err(|e| format!("{e}"))?;
 
             if let Some(sub) = &audio.subtitle_bytes {
-                let sub_path = temp_dir.join(format!("{id}_subtitles.json"));
-                let _ = std::fs::write(&sub_path, sub);
-            }
+                            let sub_path = temp_dir.join(format!("{id}_subtitles.json"));
+                            let _ = std::fs::write(&sub_path, sub);
+
+                            // Also write a sibling .srt sidecar so the Composer UI
+                            // "Zapisz SRT" button has something to grab without going
+                            // through the JSON→SRT converter on the hot path. We
+                            // measure duration via ffprobe so per-word timings line
+                            // up with the actual audio. Any failure here is
+                            // non-fatal: the JSON sidecar is still authoritative and
+                            // `format_srt()` can be regenerated later from JSON.
+                            if let Ok(duration_ms) =
+                                crate::video_export::probe_audio_duration_ms(&written.path)
+                            {
+                                let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+                                if let Ok(words) = parsed {
+                                    let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
+                                    let _ = std::fs::write(&srt_path, format_srt(&words));
+                                }
+                            }
+                        }
 
             let title_src = req.summary_text.as_deref().unwrap_or(&req.text);
             let title = derive_title(title_src);

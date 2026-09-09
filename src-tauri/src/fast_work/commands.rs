@@ -10,6 +10,7 @@ use crate::fast_work::config::{FastWorkGeneration, FastWorkSettingsView};
 use crate::fast_work::shortcuts;
 use crate::fast_work::state::FastWorkArc;
 use crate::minimax::{model_from_id, resolve_minimax_options, MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE};
+use crate::minimax_subtitles::{format_srt, parse_minimax_subtitles_with_duration};
 use crate::portable_paths::timestamp_folder_name;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -118,9 +119,23 @@ async fn generate_text_inner(
     let output_dir = state.output_dir.read().map_err(err)?.clone();
     let source_fmt = AudioFormat::from_str(&audio.format).unwrap_or(AudioFormat::Mp3);
     let written = match write_downloaded_audio(&audio.bytes, source_fmt, &output_dir, &file_stem, fmt) {
-        Ok(w) => w,
-        Err(e) => return fail_generation(state, &id, &e.to_string()),
-    };
+            Ok(w) => w,
+            Err(e) => return fail_generation(state, &id, &e.to_string()),
+        };
+
+        if let Some(sub) = &audio.subtitle_bytes {
+            let sub_path = output_dir.join(format!("{file_stem}_subtitles.json"));
+            let _ = std::fs::write(&sub_path, sub);
+            if let Ok(duration_ms) =
+                crate::video_export::probe_audio_duration_ms(&written.path)
+            {
+                let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+                if let Ok(words) = parsed {
+                    let srt_path = output_dir.join(format!("{file_stem}_subtitles.srt"));
+                    let _ = std::fs::write(&srt_path, format_srt(&words));
+                }
+            }
+        }
 
     let file_path = written.path.to_string_lossy().to_string();
     let done = FastWorkGeneration {
