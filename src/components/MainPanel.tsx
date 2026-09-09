@@ -154,7 +154,14 @@ export default function MainPanel({
 
   const [enqueuing, setEnqueuing] = useState(false);
 
-  const initialPlainSyncedRef = useRef(false);
+    // === subtitle granularity (2026-09-09) ===
+    // Pulled from the text-filters-bar dropdown. We use a ref instead of
+    // state so changing the dropdown does not re-render MainPanel on every
+    // edit in the editor; enqueueGeneration reads `.current` at submit
+    // time. Default "word" matches the worker's Rust default.
+    const subtitleGranularityRef = useRef<"word" | "phoneme" | "off">("word");
+
+    const initialPlainSyncedRef = useRef(false);
 
   const tabActivatedRef = useRef(false);
 
@@ -790,9 +797,15 @@ export default function MainPanel({
 
         voicebox_options:
 
-          tts.provider === "voicebox" ? tts.voiceboxOptions : null,
+                  tts.provider === "voicebox" ? tts.voiceboxOptions : null,
 
-        voice_profile_id: voiceProfileId ?? activeVoiceProfileId ?? null,
+                // === subtitle granularity (2026-09-09) ===
+                // Defaulted to whatever the text-filters-bar dropdown says. Default
+                // value (and behaviour with the dropdown set to "word") matches the
+                // worker-side `merge_subwords_to_words()` path.
+                subtitle_granularity: subtitleGranularityRef.current,
+
+                voice_profile_id: voiceProfileId ?? activeVoiceProfileId ?? null,
 
         context_label: contextLabel.trim() || null,
 
@@ -1010,21 +1023,23 @@ export default function MainPanel({
 
               saveMode={appSettingsSnapshot?.save_mode ?? "manual"}
 
-              saveFormat={appSettingsSnapshot?.save_format ?? "wav"}
+                            saveFormat={appSettingsSnapshot?.save_format ?? "wav"}
 
-              onSettingsChange={(next) => void persistTextFilters(next)}
+                            onSettingsChange={(next) => void persistTextFilters(next)}
 
-              onPresetUpdate={onPresetUpdate}
+                            onPresetUpdate={onPresetUpdate}
 
-              onOpenSettings={openSettings}
+                            onOpenSettings={openSettings}
 
-              onSaveModeToggle={() => void toggleSaveMode()}
+                            onSaveModeToggle={() => void toggleSaveMode()}
 
-              voiceboxModels={voiceboxModels}
+                            voiceboxModels={voiceboxModels}
 
-              onVoiceboxModelChange={onVoiceboxModelChange}
+                            onVoiceboxModelChange={onVoiceboxModelChange}
 
-            />
+                            onSubtitleGranularityChange={(g) => { subtitleGranularityRef.current = g; }}
+
+                          />
 
           </div>
 

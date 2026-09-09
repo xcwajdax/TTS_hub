@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SaveMode, TextFilterPreset, TextFiltersSettings } from "../../appSettings";
 import type { SettingsState } from "../Settings";
 import { PLAYBACK_PREVIEW_LABELS } from "../../lib/activeVoiceContext";
@@ -13,6 +13,47 @@ import type { SettingsTabId } from "../settings/settingsTabs";
 
 export type SettingsTab = SettingsTabId;
 
+// === subtitle granularity (2026-09-09) — local persistence ===
+// Stored in localStorage rather than SettingsState to avoid rippling through
+// the 8+ conversion helpers (settingsStateToCursor, presetToSettingsState
+// etc.). The default "word" matches the worker-side Rust default.
+export type SubtitleGranularity = "word" | "phoneme" | "off";
+const SUBTITLE_GRANULARITY_STORAGE_KEY = "tts-hub.composer.subtitleGranularity";
+const SUBTITLE_GRANULARITY_LABELS: Record<SubtitleGranularity, string> = {
+  word: "Słowa",
+  phoneme: "Sylaby",
+  off: "Bez napisów",
+};
+const SUBTITLE_GRANULARITY_TITLES: Record<SubtitleGranularity, string> = {
+  word:
+    "Per-słowo: MiniMax per-fonem scalany w całe słowa. Najlepsze do ogólnego odsłuchu i napisów w Modalu Czasy słów.",
+  phoneme:
+    "Per-sylaba: każdy fonem z MiniMax jako osobny cue. Dobre dla karaoke (\\kf złote wypełnienie).",
+  off:
+    "Bez napisów: plik SRT nie jest zapisywany (JSON nadal tak). Najszybsze TTFB audio.",
+};
+const SUBTITLE_GRANULARITIES: SubtitleGranularity[] = ["word", "phoneme", "off"];
+
+function loadSubtitleGranularity(): SubtitleGranularity {
+  try {
+    const raw = localStorage.getItem(SUBTITLE_GRANULARITY_STORAGE_KEY);
+    if (raw && (SUBTITLE_GRANULARITIES as string[]).includes(raw)) {
+      return raw as SubtitleGranularity;
+    }
+  } catch {
+    /* localStorage may be unavailable in some embed contexts */
+  }
+  return "word";
+}
+
+function saveSubtitleGranularity(value: SubtitleGranularity) {
+  try {
+    localStorage.setItem(SUBTITLE_GRANULARITY_STORAGE_KEY, value);
+  } catch {
+    /* ignore */
+  }
+}
+
 interface Props {
   settings: TextFiltersSettings;
   activePreset: TextFilterPreset;
@@ -26,6 +67,12 @@ interface Props {
   onSaveModeToggle: () => void;
   voiceboxModels?: TtsModelInfo[];
   onVoiceboxModelChange?: (modelId: string) => void;
+  /**
+   * Fired whenever the user picks a different subtitle granularity in the
+   * text-filters-bar dropdown. MainPanel passes this value through to every
+   * `POST /generate` body. See `subtitle_granularity` in commands.rs.
+   */
+  onSubtitleGranularityChange?: (value: SubtitleGranularity) => void;
 }
 
 const TOOLBAR_BTN =
@@ -73,8 +120,23 @@ export default function TextFiltersBar({
   onSaveModeToggle,
   voiceboxModels = [],
   onVoiceboxModelChange,
+  onSubtitleGranularityChange,
 }: Props) {
   const [rulesOpen, setRulesOpen] = useState(false);
+
+  // === subtitle granularity (2026-09-09) — local state, synced upward ===
+  // Initial value comes from localStorage so the choice persists across
+  // composer reloads. Updates fire `onSubtitleGranularityChange` so MainPanel
+  // can attach the value to every `POST /generate` body.
+  const [subtitleGranularity, setSubtitleGranularityState] =
+    useState<SubtitleGranularity>(loadSubtitleGranularity);
+  const setSubtitleGranularity = (value: SubtitleGranularity) => {
+    setSubtitleGranularityState(value);
+    saveSubtitleGranularity(value);
+  };
+  useEffect(() => {
+      onSubtitleGranularityChange?.(subtitleGranularity);
+    }, [subtitleGranularity, onSubtitleGranularityChange]);
 
   const filterPreviewLabel =
     PLAYBACK_PREVIEW_LABELS[resolvePlaybackPreviewMode(activePreset)];
@@ -146,6 +208,31 @@ export default function TextFiltersBar({
           >
             {filterPreviewLabel}
           </span>
+        </label>
+
+        {/* === subtitle granularity dropdown (2026-09-09) === */}
+        {/* Sits next to the existing "Filtr" select and the "Reguły" button
+            so the user sees it as part of the per-generation controls rather
+            than buried in settings. The label text is shown on >= md screens
+            to keep the bar tight on narrow viewports. */}
+        <label
+          className="inline-flex items-center gap-1 text-muted shrink-0"
+          title={SUBTITLE_GRANULARITY_TITLES[subtitleGranularity]}
+        >
+          <span className="hidden md:inline">Napisy</span>
+          <select
+            className="toolbar-select"
+            value={subtitleGranularity}
+            onChange={(e) =>
+              setSubtitleGranularity(e.target.value as SubtitleGranularity)
+            }
+          >
+            {SUBTITLE_GRANULARITIES.map((g) => (
+              <option key={g} value={g}>
+                {SUBTITLE_GRANULARITY_LABELS[g]}
+              </option>
+            ))}
+          </select>
         </label>
 
         <button

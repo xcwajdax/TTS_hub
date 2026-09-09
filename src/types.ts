@@ -42,9 +42,16 @@ export interface GenerateRequest {
   // session is attached, on `chat_messages.voice_profile_id` too) so the
   // history items and chat bubbles can render the profile avatar/name.
   voice_profile_id?: string | null;
-  /** Optional project/session label (badge in history; title unchanged). */
-  context_label?: string | null;
-}
+    /** Optional project/session label (badge in history; title unchanged). */
+    context_label?: string | null;
+    // === subtitle granularity (2026-09-09) — optional ===
+    // When set, controls how the worker's subtitle sidecar is produced:
+    // - "word" (default when omitted) — merge MiniMax per-phoneme tokens
+    //   into whole-word cues (the Composer "Czasy słów" default).
+    // - "phoneme" — keep the raw per-token stream verbatim.
+    // - "off" — skip writing the SRT sidecar (JSON sidecar still written).
+    subtitle_granularity?: "word" | "phoneme" | "off" | null;
+  }
 
 export type GenerationSource =
   | "manual"
