@@ -97,9 +97,19 @@ pub struct Generation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_label: Option<String>,
     /// Created while privacy_mode was "private" — shown prominently in history UI.
-    #[serde(default)]
-    pub is_private: bool,
-}
+        #[serde(default)]
+        pub is_private: bool,
+        // === subtitle sidecar availability (2026-09-09) ===
+        /// `true` when a `<id>_subtitles.json` sidecar is on disk for this
+        /// generation (and the job worker has confirmed parsing succeeded).
+        /// Set by the subtitle-write path (job_queue::run_job, fast_work)
+        /// via `Db::set_generation_has_subtitles`. Surfaces in the Composer
+        /// "Czasy słów" modal and the history list to decide whether the
+        /// Tekst / Czasy toggle and the "Zapisz SRT/JSON" buttons are
+        /// enabled.
+        #[serde(default)]
+        pub has_subtitles: bool,
+    }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tag {
@@ -165,7 +175,7 @@ pub struct UsageSummary {
     pub current_session: UsageTotals,
 }
 
-const GEN_SELECT: &str = "id, created_at, text, title, model, voice, style, format, duration_ms, generation_ms, file_path, is_archived, session_id, source, conversation_id, summary_text, status, error, attempts, updated_at, request_json, provider, input_chars, prompt_tokens, output_tokens, total_tokens, folder_id, ui_color, original_prompt, chat_session_id, chat_message_id, char_count, estimated_tokens, origin_kind, origin_platform_id, origin_user_id, origin_user_name, origin_thread_id, voice_profile_id, context_label, is_private";
+const GEN_SELECT: &str = "id, created_at, text, title, model, voice, style, format, duration_ms, generation_ms, file_path, is_archived, session_id, source, conversation_id, summary_text, status, error, attempts, updated_at, request_json, provider, input_chars, prompt_tokens, output_tokens, total_tokens, folder_id, ui_color, original_prompt, chat_session_id, chat_message_id, char_count, estimated_tokens, origin_kind, origin_platform_id, origin_user_id, origin_user_name, origin_thread_id, voice_profile_id, context_label, is_private, has_subtitles";
 
 fn default_source() -> String {
     "manual".to_string()
@@ -330,12 +340,20 @@ impl Db {
             [],
         );
         // Wall-clock synthesis time (ms). NULL for legacy rows generated before
-        // this column existed — UI hides the metric rather than guessing from
-        // updated_at (which also changes on archive / title edits).
-        let _ = conn.execute(
-            "ALTER TABLE generations ADD COLUMN generation_ms INTEGER",
-            [],
-        );
+                // this column existed — UI hides the metric rather than guessing from
+                // updated_at (which also changes on archive / title edits).
+                let _ = conn.execute(
+                    "ALTER TABLE generations ADD COLUMN generation_ms INTEGER",
+                    [],
+                );
+                // === subtitle sidecar availability (2026-09-09) — additive, idempotent ===
+                // Worker (job_queue / fast_work) sets this to 1 after successfully writing
+                // <id>_subtitles.json. Reads in row_to_gen below; the history and the
+                // Composer "Czasy słów" modal use it to skip a filesystem probe.
+                let _ = conn.execute(
+                    "ALTER TABLE generations ADD COLUMN has_subtitles INTEGER NOT NULL DEFAULT 0",
+                    [],
+                );
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS folders (
@@ -701,20 +719,34 @@ impl Db {
     }
 
     pub fn update_archived(
-        &self,
-        id: &str,
-        archived: bool,
-        new_path: &str,
-        format: &str,
-        folder_id: Option<&str>,
-    ) -> Result<()> {
-        let c = self.conn.lock().unwrap();
-        c.execute(
-            "UPDATE generations SET is_archived = ?1, file_path = ?2, format = ?3, folder_id = ?4 WHERE id = ?5",
-            params![archived as i32, new_path, format, folder_id, id],
-        )?;
-        Ok(())
-    }
+            &self,
+            id: &str,
+            archived: bool,
+            new_path: &str,
+            format: &str,
+            folder_id: Option<&str>,
+        ) -> Result<()> {
+            let c = self.conn.lock().unwrap();
+            c.execute(
+                "UPDATE generations SET is_archived = ?1, file_path = ?2, format = ?3, folder_id = ?4 WHERE id = ?5",
+                params![archived as i32, new_path, format, folder_id, id],
+            )?;
+            Ok(())
+        }
+
+        /// Mark a generation as having a subtitle sidecar on disk. Called by the
+        /// job worker / fast_work flow right after `<id>_subtitles.json` is
+        /// successfully written. The UI uses the flag to decide whether to
+        /// enable the "Czasy słów" modal and the "Zapisz SRT/JSON" buttons.
+        /// Idempotent — calling it twice is a no-op.
+        pub fn set_generation_has_subtitles(&self, id: &str, has_subtitles: bool) -> Result<()> {
+            let c = self.conn.lock().unwrap();
+            c.execute(
+                "UPDATE generations SET has_subtitles = ?1 WHERE id = ?2",
+                params![has_subtitles as i32, id],
+            )?;
+            Ok(())
+        }
 
     pub fn list_generations_in_folder(&self, folder_id: Option<&str>) -> Result<Vec<Generation>> {
         let c = self.conn.lock().unwrap();
@@ -1156,9 +1188,10 @@ fn row_to_gen(row: &rusqlite::Row) -> rusqlite::Result<Generation> {
         origin_user_name: row.get(36)?,
         origin_thread_id: row.get(37)?,
         voice_profile_id: row.get(38)?,
-        context_label: row.get(39)?,
-        is_private: row.get::<_, Option<i32>>(40)?.unwrap_or(0) != 0,
-    })
+                context_label: row.get(39)?,
+                is_private: row.get::<_, Option<i32>>(40)?.unwrap_or(0) != 0,
+                has_subtitles: row.get::<_, Option<i32>>(41)?.unwrap_or(0) != 0,
+            })
 }
 
 fn row_to_folder(row: &rusqlite::Row) -> rusqlite::Result<Folder> {

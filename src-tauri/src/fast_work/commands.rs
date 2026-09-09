@@ -124,20 +124,25 @@ async fn generate_text_inner(
         };
 
         if let Some(sub) = &audio.subtitle_bytes {
-            let sub_path = output_dir.join(format!("{file_stem}_subtitles.json"));
-            let _ = std::fs::write(&sub_path, sub);
-            if let Ok(duration_ms) =
-                crate::video_export::probe_audio_duration_ms(&written.path)
-            {
-                let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
-                if let Ok(words) = parsed {
-                    // Merge per-phoneme tokens into whole-word cues (see job_queue.rs).
-                    let words = merge_subwords_to_words(&words);
-                    let srt_path = output_dir.join(format!("{file_stem}_subtitles.srt"));
-                    let _ = std::fs::write(&srt_path, format_srt(&words));
+                    let sub_path = output_dir.join(format!("{file_stem}_subtitles.json"));
+                    let _ = std::fs::write(&sub_path, sub);
+                    if let Ok(duration_ms) =
+                        crate::video_export::probe_audio_duration_ms(&written.path)
+                    {
+                        let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+                        if let Ok(words) = parsed {
+                            // Merge per-phoneme tokens into whole-word cues (see job_queue.rs).
+                            let words = merge_subwords_to_words(&words);
+                            let srt_path = output_dir.join(format!("{file_stem}_subtitles.srt"));
+                            let _ = std::fs::write(&srt_path, format_srt(&words));
+                        }
+                    }
+                    // NOTE: fast_work does not persist generations past the session
+                    // (session_history lives in a RwLock<Vec>, not in SQLite), so we
+                    // intentionally skip set_generation_has_subtitles here. The UI
+                    // does not read fast_work outputs into the Composer "Czasy słów"
+                    // modal either — only the file on disk matters.
                 }
-            }
-        }
 
     let file_path = written.path.to_string_lossy().to_string();
     let done = FastWorkGeneration {

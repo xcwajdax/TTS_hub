@@ -339,13 +339,14 @@ pub fn enqueue_request(state: &AppArc, req: GenerateReq) -> Result<Generation, S
         // (one-off TTS, legacy callers, external messengers that don't know
         // about voice profiles).
         voice_profile_id: req.voice_profile_id.clone(),
-        context_label: req
-            .context_label
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
-        is_private,
-    };
+                context_label: req
+                    .context_label
+                    .as_ref()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                is_private,
+                has_subtitles: false,
+            };
 
     if is_incognito {
         state.ephemeral.insert(gen.clone());
