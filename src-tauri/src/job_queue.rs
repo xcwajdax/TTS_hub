@@ -17,7 +17,7 @@ use crate::minimax::{
     model_from_id, resolve_minimax_options, MinimaxClonedVoice, MinimaxClient,
     MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE,
 };
-use crate::minimax_subtitles::{format_srt, parse_minimax_subtitles_with_duration};
+use crate::minimax_subtitles::{format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration};
 use crate::state::AppState;
 use crate::voicebox::{hub_phase_for_vb_status, is_allowed_pl_engine, parse_voicebox_model, VoiceBoxGenerateOutcome};
 
@@ -476,14 +476,20 @@ impl JobQueue {
                             // non-fatal: the JSON sidecar is still authoritative and
                             // `format_srt()` can be regenerated later from JSON.
                             if let Ok(duration_ms) =
-                                crate::video_export::probe_audio_duration_ms(&written.path)
-                            {
-                                let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
-                                if let Ok(words) = parsed {
-                                    let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
-                                    let _ = std::fs::write(&srt_path, format_srt(&words));
-                                }
-                            }
+                                                crate::video_export::probe_audio_duration_ms(&written.path)
+                                            {
+                                                let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+                                                if let Ok(words) = parsed {
+                                                    // MiniMax ships per-phoneme tokens in `timestamped_words`
+                                                    // even when Word granularity is requested (eg. "Słuchajcie,"
+                                                    // comes back as S / ł / u / cha / j / c / ie / ,). Merge
+                                                    // them on whitespace boundaries so the SRT/JSON consumers
+                                                    // see one cue per whole word, not 8 cues per word.
+                                                    let words = merge_subwords_to_words(&words);
+                                                    let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
+                                                    let _ = std::fs::write(&srt_path, format_srt(&words));
+                                                }
+                                            }
                         }
 
             let title_src = req.summary_text.as_deref().unwrap_or(&req.text);

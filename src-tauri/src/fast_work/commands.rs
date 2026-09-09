@@ -10,7 +10,7 @@ use crate::fast_work::config::{FastWorkGeneration, FastWorkSettingsView};
 use crate::fast_work::shortcuts;
 use crate::fast_work::state::FastWorkArc;
 use crate::minimax::{model_from_id, resolve_minimax_options, MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE};
-use crate::minimax_subtitles::{format_srt, parse_minimax_subtitles_with_duration};
+use crate::minimax_subtitles::{format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration};
 use crate::portable_paths::timestamp_folder_name;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -131,6 +131,8 @@ async fn generate_text_inner(
             {
                 let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
                 if let Ok(words) = parsed {
+                    // Merge per-phoneme tokens into whole-word cues (see job_queue.rs).
+                    let words = merge_subwords_to_words(&words);
                     let srt_path = output_dir.join(format!("{file_stem}_subtitles.srt"));
                     let _ = std::fs::write(&srt_path, format_srt(&words));
                 }

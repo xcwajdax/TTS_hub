@@ -306,6 +306,71 @@ fn srt_normalize(text: &str) -> String {
         .to_string()
 }
 
+/// Group consecutive non-whitespace MiniMax sub-word tokens (phonemes,
+/// individual letters, syllables) into whole-word `TimedWord` entries.
+///
+/// MiniMax's `subtitle_file` JSON for the `Word` granularity mode actually
+/// ships per-phoneme tokens in `timestamped_words`, not whole words. Eg.
+/// "Słuchajcie," comes in as: `S` `ł` `u` `cha` `j` `c` `ie` `,`, with each
+/// token carrying its own `time_begin` / `time_end`. Whitespace-only tokens
+/// (literal `" "`) are emitted between words and serve as boundary markers.
+///
+/// This function walks the token stream and merges adjacent non-whitespace
+/// tokens into a single `TimedWord` whose text is the concatenation of the
+/// sub-tokens and whose [start_ms, end_ms] span the merged range. Empty
+/// sub-words (cues that are pure whitespace) are dropped.
+///
+/// The output preserves the original order and is suitable as input to
+/// [`format_srt`] / [`write_karaoke_ass_with_layout`] for true word-level
+/// subtitles (or word-level karaoke effects via `\kf`).
+pub fn merge_subwords_to_words(words: &[TimedWord]) -> Vec<TimedWord> {
+    let mut out: Vec<TimedWord> = Vec::new();
+    let mut current_text = String::new();
+    let mut current_start: Option<u64> = None;
+    let mut current_end: Option<u64> = None;
+
+    for w in words {
+        let text_trimmed = w.text.trim();
+        if text_trimmed.is_empty() {
+            // Whitespace (or empty) token: closes any current word.
+            if let (Some(start), Some(_)) = (current_start, current_end) {
+                let text = current_text.trim().to_string();
+                if !text.is_empty() {
+                    let end = current_end.unwrap_or(start);
+                    out.push(TimedWord {
+                        text,
+                        start_ms: start,
+                        end_ms: end.max(start + 1),
+                    });
+                }
+            }
+            current_text.clear();
+            current_start = None;
+            current_end = None;
+            continue;
+        }
+        if current_start.is_none() {
+            current_start = Some(w.start_ms);
+        }
+        current_text.push_str(&w.text);
+        current_end = Some(w.end_ms.max(current_start.unwrap_or(0)));
+    }
+
+    // Flush a trailing word that has no trailing whitespace.
+    if let Some(start) = current_start {
+        let text = current_text.trim().to_string();
+        if !text.is_empty() {
+            let end = current_end.unwrap_or(start);
+            out.push(TimedWord {
+                text,
+                start_ms: start,
+                end_ms: end.max(start + 1),
+            });
+        }
+    }
+    out
+}
+
 /// Expand sentence-level cues into per-word timings for visible karaoke.
 pub fn expand_sentences_to_words(words: Vec<TimedWord>) -> Vec<TimedWord> {
     let mut out = Vec::new();
