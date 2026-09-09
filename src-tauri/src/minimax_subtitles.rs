@@ -207,10 +207,15 @@ fn value_to_ms(v: &Value) -> Option<u64> {
             if raw < 0.0 {
                 return None;
             }
-            // MiniMax docs say ms; floats are usually seconds.
-            if n.is_f64() && raw.fract() != 0.0 && raw < 3600.0 {
-                return Some((raw * 1000.0).round() as u64);
-            }
+            // MiniMax `subtitle_file` JSON always carries ms.
+            //
+            // Historical bug: the parser used to treat any non-integer f64
+            // below 3600 as seconds and multiply by 1000. This was wrong:
+            // MiniMax serializes *all* numbers as JSON floats — including
+            // sub-millisecond values like 42.666666666666664 ms (a fraction of
+            // one frame at 24fps). Per-token ms-vs-seconds is not decidable
+            // without an audio_duration reference, so the heuristic now lives
+            // only in `normalize_timestamp_units` (where it has the context).
             Some(raw.round() as u64)
         }
         Value::String(s) => {
@@ -247,6 +252,58 @@ fn normalize_word_timings(words: &mut [TimedWord]) {
             w.end_ms = w.start_ms + 80;
         }
     }
+}
+
+/// Convert MiniMax words/sentences to SRT (one cue per word) for ffmpeg `-vf subtitles=`.
+///
+/// Returns the body (UTF-8, CRLF line endings, BOM-free) so it can also be reused
+/// without touching the filesystem.
+pub fn format_srt(words: &[TimedWord]) -> String {
+    let mut out = String::new();
+    for (idx, word) in words.iter().enumerate() {
+        let start = word.start_ms;
+        let end = word.end_ms.max(start + 1);
+        out.push_str(&format!("{}\n", idx + 1));
+        out.push_str(&format!(
+            "{} --> {}\n",
+            ms_to_srt_time(start),
+            ms_to_srt_time(end),
+        ));
+        let line = srt_normalize(&word.text);
+        if line.is_empty() {
+            out.push_str("\u{00A0}\n\n");
+        } else {
+            out.push_str(&line);
+            out.push_str("\n\n");
+        }
+    }
+    out
+}
+
+/// Write an SRT file next to a generated audio file.
+pub fn write_srt(words: &[TimedWord], dest: &Path) -> Result<()> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).context("create srt dir")?;
+    }
+    let body = format_srt(words);
+    std::fs::write(dest, body).context("write srt subtitles")?;
+    Ok(())
+}
+
+fn ms_to_srt_time(ms: u64) -> String {
+    let total = ms;
+    let hours = total / 3_600_000;
+    let minutes = (total / 60_000) % 60;
+    let seconds = (total / 1_000) % 60;
+    let millis = total % 1_000;
+    format!("{:02}:{:02}:{:02},{:03}", hours, minutes, seconds, millis)
+}
+
+fn srt_normalize(text: &str) -> String {
+    text.replace('\r', " ")
+        .replace('\n', " ")
+        .trim()
+        .to_string()
 }
 
 /// Expand sentence-level cues into per-word timings for visible karaoke.
