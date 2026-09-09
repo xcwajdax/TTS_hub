@@ -16,7 +16,8 @@ use crate::audio::AudioFormat;
 use crate::app_settings::{PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX};
 use crate::commands::{
     approve_generation_ids, create_folder_impl, delete_folder_impl, delete_folder_rule_impl,
-    do_archive, enqueue_request, list_folder_rules_impl, list_folders_impl,
+    do_archive, enqueue_request, generation_subtitles_path, list_folder_rules_impl,
+    list_folders_impl,
     minimax_clone_voice_impl, move_to_folder_impl, reject_generation_ids, rename_folder_impl,
     sync_minimax_voices_impl, upsert_folder_rule_impl, GenerateReq,
 };
@@ -126,6 +127,7 @@ pub async fn serve(state: AppArc, app_handle: AppHandle) -> Result<()> {
         )
         .route("/folder-rules/:id", delete(folder_rules_delete_http))
         .route("/audio/:id", get(audio))
+        .route("/audio/:id/subtitles/:format", get(audio_subtitles))
         .route("/jobs", get(jobs_list))
         .route("/jobs/approve", post(jobs_approve))
         .route("/jobs/reject", post(jobs_reject))
@@ -757,11 +759,28 @@ async fn minimax_voice_design_http(
 async fn minimax_delete_voice_http(
     State(state): State<AppArc>,
     Path(voice_id): Path<String>,
+    Query(params): Query<MinimaxDeleteVoiceQuery>,
 ) -> Response {
-    match state.minimax.delete_voice(&voice_id).await {
-        Ok(()) => Json(serde_json::json!({ "ok": true, "voice_id": voice_id })).into_response(),
+    let voice_type = params.voice_type.trim();
+    if voice_type.is_empty() {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "missing required query parameter: voice_type (voice_cloning | voice_generation)".to_string(),
+        );
+    }
+    match state.minimax.delete_voice(&voice_id, voice_type).await {
+        Ok(()) => {
+            Json(serde_json::json!({ "ok": true, "voice_id": voice_id, "voice_type": voice_type }))
+                .into_response()
+        }
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct MinimaxDeleteVoiceQuery {
+    #[serde(default)]
+    voice_type: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1329,6 +1348,66 @@ async fn audio(
     };
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     audio_bytes_response(bytes, mime, range)
+}
+
+// === Subtitle HTTP endpoint (2026-09-09) ===
+//
+// `GET /audio/:id/subtitles/:format` returns the per-generation subtitle
+// sidecar as SRT (universal players, DAWs) or raw JSON (portable, reparse
+// on the client). The sidecar on disk is authoritative; this route is a
+// thin convenience for bots/scripts/cURL + the Composer's `Zapisz SRT`
+// button (which now has an HTTP fallback if the Tauri dialog flow ever
+// stops working).
+//
+// `:format` is one of {`srt`, `json`}. Anything else → 400.
+async fn audio_subtitles(
+    State(state): State<AppArc>,
+    Path((id, format)): Path<(String, String)>,
+) -> Response {
+    let format = format.to_ascii_lowercase();
+    let path = match generation_subtitles_path(&state, &id) {
+        Some(p) => p,
+        None => return json_err(StatusCode::NOT_FOUND, "no subtitle sidecar for this generation"),
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("read failed: {e}")),
+    };
+    match format.as_str() {
+        "json" => {
+            // Raw sidecar is already JSON. Forward bytes verbatim.
+            ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        }
+        "srt" => {
+            // Re-parse the JSON sidecar and re-emit as SRT. This guards against
+            // a half-written sidecar (JSON succeeded, SRT didn't) and also
+            // normalizes whatever's on disk.
+            let parsed = crate::minimax_subtitles::parse_minimax_subtitles(&bytes);
+            match parsed {
+                Ok(words) => {
+                    let srt = crate::minimax_subtitles::format_srt(&words);
+                    (
+                        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                        srt.into_bytes(),
+                    )
+                        .into_response()
+                }
+                Err(_) => {
+                    // Fall back to the raw sidecar bytes if parsing fails —
+                    // better than 500 for a missing JSON file.
+                    (
+                        [(header::CONTENT_TYPE, "application/octet-stream")],
+                        bytes,
+                    )
+                        .into_response()
+                }
+            }
+        }
+        _ => json_err(
+            StatusCode::BAD_REQUEST,
+            "format must be one of: srt, json",
+        ),
+    }
 }
 
 // ============================================================================

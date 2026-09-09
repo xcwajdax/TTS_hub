@@ -1721,7 +1721,7 @@ fn format_duration_short(ms: i64) -> String {
     }
 }
 
-fn generation_subtitles_path(state: &AppArc, id: &str) -> Option<PathBuf> {
+pub fn generation_subtitles_path(state: &AppArc, id: &str) -> Option<PathBuf> {
     let paths = read_paths(state).ok()?;
     // Prefer the live sidecar under temp/ (still in queue / just finished).
     // Fall back to archive/ so the Composer "Czasy słów" modal keeps showing
