@@ -27,6 +27,7 @@ use crate::minimax::{
     MinimaxClonedVoice, MinimaxCloneOptions, MinimaxHealth, MinimaxLanguageInfo, MinimaxModelInfo,
     MinimaxPresetVoice, MinimaxSynthesisOptions, MinimaxSyncVoicesResult, MinimaxVoiceDesignResult,
 };
+use crate::minimax_subtitles::{format_srt, parse_minimax_subtitles_with_duration, TimedWord};
 use crate::paths::AppPaths;
 use crate::paths::{rename_dir, slugify_name, unique_slug};
 use crate::state::AppState;
@@ -1433,6 +1434,96 @@ pub fn export_generation_mp4_to_path(
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SubtitleWord {
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SubtitlePayload {
+    pub words: Vec<SubtitleWord>,
+    pub source_text: String,
+    pub duration_ms: u64,
+}
+
+fn load_generation_subtitles(state: &AppArc, id: &str) -> Result<Option<SubtitlePayload>, String> {
+    let Some(path) = generation_subtitles_path(state, id) else {
+        return Ok(None);
+    };
+    let bytes = std::fs::read(&path).map_err(err)?;
+    let g = state.db.get(id).map_err(err)?;
+    let audio_duration_ms = g
+        .as_ref()
+        .and_then(|row| row.duration_ms)
+        .filter(|v| *v > 0)
+        .map(|v| v as u64);
+    let words = parse_minimax_subtitles_with_duration(&bytes, audio_duration_ms).map_err(err)?;
+    let source_text = g
+        .as_ref()
+        .map(|row| row.text.trim().to_string())
+        .unwrap_or_default();
+    let duration_ms = words
+        .last()
+        .map(|w| w.end_ms)
+        .unwrap_or(0)
+        .max(audio_duration_ms.unwrap_or(0));
+    let words = words
+        .into_iter()
+        .map(|w: TimedWord| SubtitleWord {
+            text: w.text,
+            start_ms: w.start_ms,
+            end_ms: w.end_ms,
+        })
+        .collect();
+    Ok(Some(SubtitlePayload {
+        words,
+        source_text,
+        duration_ms,
+    }))
+}
+
+#[tauri::command]
+pub fn get_generation_subtitles(
+    id: String,
+    state: State<'_, AppArc>,
+) -> Result<Option<SubtitlePayload>, String> {
+    load_generation_subtitles(state.inner(), &id)
+}
+
+#[tauri::command]
+pub fn export_generation_subtitles(
+    id: String,
+    dest_path: String,
+    format: String,
+    state: State<'_, AppArc>,
+) -> Result<(), String> {
+    let payload = load_generation_subtitles(state.inner(), &id)?
+        .ok_or_else(|| "brak pliku napisów dla tej generacji".to_string())?;
+    let dest = PathBuf::from(&dest_path);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(err)?;
+    }
+    let body = match format.as_str() {
+        "srt" => format_srt(
+            &payload
+                .words
+                .iter()
+                .map(|w| TimedWord {
+                    text: w.text.clone(),
+                    start_ms: w.start_ms,
+                    end_ms: w.end_ms,
+                })
+                .collect::<Vec<_>>(),
+        ),
+        "json" => serde_json::to_string_pretty(&payload.words).map_err(err)?,
+        other => return Err(format!("nieobsługiwany format napisów: {other}")),
+    };
+    std::fs::write(&dest, body).map_err(err)?;
+    Ok(())
+}
+
 fn resolve_generation_or_err(state: &AppArc, id: &str) -> Result<Generation, String> {
     state
         .resolve_generation(id)
@@ -1631,12 +1722,16 @@ fn format_duration_short(ms: i64) -> String {
 
 fn generation_subtitles_path(state: &AppArc, id: &str) -> Option<PathBuf> {
     let paths = read_paths(state).ok()?;
-    let path = paths.temp.join(format!("{id}_subtitles.json"));
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
+    // Prefer the live sidecar under temp/ (still in queue / just finished).
+    // Fall back to archive/ so the Composer "Czasy słów" modal keeps showing
+    // subtitles after the user has archived the generation.
+    let temp = paths.temp.join(format!("{id}_subtitles.json"));
+    if temp.is_file() {
+        return Some(temp);
     }
+    paths.archive.join(format!("{id}_subtitles.json")).is_file().then(|| {
+        paths.archive.join(format!("{id}_subtitles.json"))
+    })
 }
 
 fn karaoke_source_text(gen: &Generation) -> String {
@@ -1675,6 +1770,7 @@ fn render_share_mp4(
     template: &crate::video_template::VideoTemplate,
     resolve_video: Option<&crate::video_export::VideoPathResolver>,
 ) -> Result<(), String> {
+    use crate::avatar_layer::{pre_render_avatar_overlay, AvatarRenderOptions};
     use crate::video_export::{apply_template_to_opts, export_still_video_with_audio, ShareVideoExportOptions};
     use crate::video_template::VideoLayer;
 
@@ -1684,6 +1780,97 @@ fn render_share_mp4(
     let audio = PathBuf::from(&gen.file_path);
     if !audio.is_file() {
         return Err("plik audio nie istnieje".into());
+    }
+
+    // Detect the visible CoverLayer once. When its mode is
+    // `animated_avatar` we will (a) require an avatar JPG for the voice,
+    // (b) pre-render a silent overlay MP4 and feed it into the template
+    // pipeline as the cover source, and (c) clear the static cover rect
+    // so ffmpeg doesn't double-up with the profile image.
+    let cover_layer_mode = template.layers.iter().find_map(|l| match l {
+        VideoLayer::Cover { visible: true, mode, .. } => Some(mode.as_str()),
+        _ => None,
+    });
+    let wants_animated_cover = cover_layer_mode == Some("animated_avatar");
+
+    let mut animated_overlay_path: Option<PathBuf> = None;
+    if wants_animated_cover {
+        let paths = read_paths(state)?;
+        let provider = gen.provider.as_deref().unwrap_or("google");
+        let voice_id = gen.voice.trim();
+        let avatar_path = crate::avatars::voice_avatar_path(&paths, provider, voice_id);
+        if !avatar_path.is_file() {
+            return Err(format!(
+                "brak awatara dla głosu {} — wgraj awatar profilu, aby użyć okładki Animowany awatar",
+                voice_id
+            ));
+        }
+
+        // Per-layer mouthYRatio + mouthPhysics override the voice profile
+        // defaults so the user can tune the cover locally without losing
+        // the per-voice setting.
+        let (mouth_y_ratio, mouth_physics) = template
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                VideoLayer::Cover {
+                    visible: true,
+                    mouth_y_ratio,
+                    mouth_physics,
+                    ..
+                } => Some((*mouth_y_ratio, mouth_physics.clone())),
+                _ => None,
+            })
+            .unwrap_or((0.0_f32, None));
+
+        // Per-template override beats per-voice profile, which beats default.
+        // `0.0` in the template layer is the sentinel "use the profile default".
+        let mouth_y_ratio = if mouth_y_ratio > 0.0 {
+            mouth_y_ratio.clamp(0.1, 0.9)
+        } else {
+            state
+                .settings
+                .read()
+                .map(|s| {
+                    s.voice_profiles
+                        .iter()
+                        .find(|p| {
+                            p.provider.eq_ignore_ascii_case(provider)
+                                && p.voice.trim() == voice_id
+                        })
+                        .map(|p| p.mouth_y_ratio)
+                        .unwrap_or(0.55)
+                })
+                .unwrap_or(0.55)
+                .clamp(0.1, 0.9)
+        };
+
+        let overlay_dest = paths
+            .archive
+            .join("avatar_overlay")
+            .join(format!("{}_{}.mp4", &gen.id, &template.id));
+        if let Some(parent) = overlay_dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let overlay_opts = AvatarRenderOptions {
+            mouth_y_ratio,
+            mouth_physics,
+            // The overlay itself is silent and un-subtitled; the parent
+            // template adds karaoke + audio.
+            subtitle_mode: crate::avatar_layer::AvatarExportMode::NoSubs,
+            background: None,
+            ..Default::default()
+        };
+        pre_render_avatar_overlay(
+            gen,
+            &avatar_path,
+            generation_subtitles_path(state, &gen.id).as_deref(),
+            &overlay_dest,
+            &overlay_opts,
+        )
+        .map_err(err)?;
+        animated_overlay_path = Some(overlay_dest);
     }
 
     let cover = clipboard_cover_art(state, gen).unwrap_or_else(|| {
@@ -1736,7 +1923,12 @@ fn render_share_mp4(
         progress: progress.clone(),
         ..Default::default()
     };
-    apply_template_to_opts(&mut opts, template, resolve_video);
+    apply_template_to_opts(
+        &mut opts,
+        template,
+        resolve_video,
+        animated_overlay_path.as_deref(),
+    );
 
     export_still_video_with_audio(&audio, &cover, dst, &opts).map_err(err)?;
     Ok(())
@@ -3136,10 +3328,11 @@ pub async fn minimax_design_voice(
 pub async fn minimax_delete_voice(
     state: State<'_, AppArc>,
     voice_id: String,
+    voice_type: String,
 ) -> Result<(), String> {
     state
         .minimax
-        .delete_voice(&voice_id)
+        .delete_voice(&voice_id, &voice_type)
         .await
         .map_err(err)?;
     {
@@ -3755,6 +3948,180 @@ pub fn open_avatars_folder(state: State<'_, AppArc>) -> Result<(), String> {
     let paths = read_paths(&state)?;
     std::fs::create_dir_all(&paths.avatars).map_err(err)?;
     open_folder(&paths.avatars.to_string_lossy())
+}
+
+// ---------------------------------------------------------------------------
+// Avatar MP4 layer
+// ---------------------------------------------------------------------------
+
+use crate::avatar_layer::{AvatarExportMode, AvatarRenderOptions, AvatarRenderProgress};
+use crate::avatar_physics::MouthPhysicsParams;
+use crate::avatar_split::AvatarSplitResult;
+
+/// Preview the avatar split for a given voice — returns paths to the top/bottom
+/// PNGs and the mouth_y_pixel coordinate so the UI can show a calibration
+/// preview and let Kuba tune the slider per voice.
+#[tauri::command]
+pub async fn preview_avatar_split(
+    provider: String,
+    voice_id: String,
+    mouth_y_ratio: f32,
+    state: State<'_, AppArc>,
+) -> Result<AvatarSplitResult, String> {
+    use crate::avatars::voice_avatar_path;
+
+    avatars::validate_provider(&provider).map_err(err)?;
+    let voice_id = voice_id.trim();
+    if voice_id.is_empty() {
+        return Err("voice_id is required".into());
+    }
+
+    let paths = read_paths(&state)?;
+    let avatar_path = voice_avatar_path(&paths, &provider, voice_id);
+
+    if !avatar_path.is_file() {
+        return Err(format!(
+            "brak awatara dla głosu {} (szukano: {})",
+            voice_id,
+            avatar_path.display()
+        ));
+    }
+
+    let temp_dir = paths
+        .temp
+        .join(format!("avatar_preview_{}", uuid::Uuid::new_v4()));
+    let split = crate::avatar_split::split_avatar(
+        &avatar_path,
+        &temp_dir,
+        "preview",
+        mouth_y_ratio,
+    )
+    .map_err(err)?;
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    Ok(split)
+}
+
+/// Persist `mouth_y_ratio` for a voice in its profile, so the slider stays
+/// sticky between sessions. Creates/updates the matching voice profile entry.
+#[tauri::command]
+pub async fn set_voice_avatar_mouth(
+    voice_id: String,
+    provider: String,
+    mouth_y_ratio: f32,
+    state: State<'_, AppArc>,
+) -> Result<(), String> {
+    let voice_id = voice_id.trim();
+    if voice_id.is_empty() {
+        return Err("voice_id is required".into());
+    }
+    let ratio = mouth_y_ratio.clamp(0.1, 0.9);
+
+    let mut settings = state.settings.write().map_err(err)?;
+    let profiles = &mut settings.voice_profiles;
+
+    let changed = if let Some(profile) = profiles.iter_mut().find(|p| {
+        p.provider.eq_ignore_ascii_case(&provider) && p.voice.trim() == voice_id
+    }) {
+        profile.mouth_y_ratio = ratio;
+        true
+    } else {
+        false
+    };
+
+    if changed {
+        settings.save(&state.settings_path).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Render an avatar MP4 with hard-burned subtitles for the given generation.
+/// Standalone command — the cover-mode pipeline in `render_share_mp4` uses
+/// the silent `pre_render_avatar_overlay` instead.
+#[tauri::command]
+pub async fn render_avatar_mp4(
+    id: String,
+    mouth_y_ratio: Option<f32>,
+    physics_json: Option<String>,
+    subtitle_mode: Option<String>,
+    background: Option<String>,
+    progress: tauri::ipc::Channel<AvatarRenderProgress>,
+    state: State<'_, AppArc>,
+) -> Result<String, String> {
+    let g = resolve_generation_or_err(state.inner(), &id)?;
+    if g.file_path.trim().is_empty() {
+        return Err("brak pliku audio dla tej generacji".into());
+    }
+
+    let (avatar_path, dest) = {
+        let paths = read_paths(&state)?;
+        let provider = g.provider.as_deref().unwrap_or("google");
+        let voice_id = g.voice.trim();
+        let avatar_path = crate::avatars::voice_avatar_path(&paths, provider, voice_id);
+        if !avatar_path.is_file() {
+            return Err(format!(
+                "brak awatara dla głosu {} (szukano: {})",
+                voice_id,
+                avatar_path.display()
+            ));
+        }
+        let dest = paths.archive.join(format!("{}_avatar.mp4", &g.id));
+        (avatar_path, dest)
+    };
+
+    let ratio = if let Some(r) = mouth_y_ratio {
+        r.clamp(0.1, 0.9)
+    } else {
+        let provider = g.provider.as_deref().unwrap_or("google");
+        let voice_id = g.voice.trim();
+        let settings = state.settings.read().map_err(err)?;
+        settings
+            .voice_profiles
+            .iter()
+            .find(|p| {
+                p.provider.eq_ignore_ascii_case(provider) && p.voice.trim() == voice_id
+            })
+            .map(|p| p.mouth_y_ratio)
+            .unwrap_or(0.55)
+    };
+
+    let physics: Option<MouthPhysicsParams> = physics_json
+        .as_ref()
+        .and_then(|j| serde_json::from_str(j).ok());
+
+    let subtitle_mode = AvatarExportMode::parse(subtitle_mode.as_deref().unwrap_or("soft-subs"));
+
+    let progress_cb: Arc<dyn Fn(AvatarRenderProgress) + Send + Sync> =
+        Arc::new(move |p| {
+            let _ = progress.send(p);
+        });
+
+    let opts = AvatarRenderOptions {
+        mouth_y_ratio: ratio,
+        mouth_physics: physics,
+        subtitle_mode,
+        background,
+        progress: Some(progress_cb),
+        ..Default::default()
+    };
+
+    let gen = g.clone();
+    let dest_clone = dest.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::avatar_layer::render_avatar_mp4(
+            &gen,
+            &avatar_path,
+            None,
+            &dest_clone,
+            &opts,
+        )
+    })
+    .await
+    .map_err(|e| format!("join avatar render task: {e}"))?
+    .map_err(err)?;
+
+    Ok(dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
