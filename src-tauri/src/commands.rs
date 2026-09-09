@@ -27,7 +27,9 @@ use crate::minimax::{
     MinimaxClonedVoice, MinimaxCloneOptions, MinimaxHealth, MinimaxLanguageInfo, MinimaxModelInfo,
     MinimaxPresetVoice, MinimaxSynthesisOptions, MinimaxSyncVoicesResult, MinimaxVoiceDesignResult,
 };
-use crate::minimax_subtitles::{format_srt, parse_minimax_subtitles_with_duration, TimedWord};
+use crate::minimax_subtitles::{
+    format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration, TimedWord,
+};
 use crate::paths::AppPaths;
 use crate::paths::{rename_dir, slugify_name, unique_slug};
 use crate::state::AppState;
@@ -1477,7 +1479,14 @@ fn load_generation_subtitles(state: &AppArc, id: &str) -> Result<Option<Subtitle
         .filter(|v| *v > 0)
         .map(|v| v as u64);
     let words = parse_minimax_subtitles_with_duration(&bytes, audio_duration_ms).map_err(err)?;
-    let source_text = g
+        // MiniMax's `Word` granularity ships per-phoneme sub-tokens in
+        // `timestamped_words`; the worker-level SRT sidecar merge happens
+        // separately. The SubtitlesModal UI consumes `getGenerationSubtitles`
+        // and previously received the raw sub-token stream, which read as
+        // letter-split text ("C ze ś , z"). Merge here too so the modal
+        // shows whole words. Idempotent if upstream already merged.
+        let words = merge_subwords_to_words(&words);
+        let source_text = g
         .as_ref()
         .map(|row| row.text.trim().to_string())
         .unwrap_or_default();
