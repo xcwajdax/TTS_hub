@@ -1,0 +1,2 @@
+# Alternate Cargo output directories must not trigger application rebuilds.
+target-*/
