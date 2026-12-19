@@ -17,6 +17,7 @@ Serwer startuje automatycznie z aplikacją desktopową.
 | `GET` | `/voice-samples?model={id}` | Status próbek głosów dla modelu. |
 | `GET` | `/voice-samples/{model}/{voice}` | Pobranie pliku WAV próbki (jeśli wygenerowana w aplikacji). |
 | `POST` | `/generate` | Generacja mowy (JSON). |
+
 | `POST` | `/text/filter` | Podgląd filtrów tekstu (preset + tekst wejściowy). |
 | `GET` | `/cursor/config` | Konfiguracja integracji Cursor (w tym `text_filters`). |
 | `GET` | `/history?scope=session\|archive&folder_id=…` | Lista generacji. `folder_id`: `__none__` (bez folderu), `__all__` lub ID folderu (tylko archiwum). |
@@ -41,6 +42,10 @@ Serwer startuje automatycznie z aplikacją desktopową.
 | `DELETE` | `/plugins/soundboard/slots/{index}` | Wyczyść slot. |
 | `POST` | `/plugins/soundboard/slots/{index}/play` | Odtwórz slot (emituje zdarzenie w aplikacji). |
 | `GET` | `/plugins/soundboard/slots/{index}/audio` | Strumień pliku przypisanego do slotu. |
+
+Żądanie `/generate` przyjmuje `provider: "elevenlabs"`, `model` jako identyfikator modelu i `voice` jako `voice_id`. Wymaga klucza ElevenLabs z ustawień aplikacji albo zmiennej `ELEVENLABS_API_KEY`.
+
+Obsługiwane są m.in. `eleven_v4`, `eleven_v4_turbo`, `eleven_multilingual_v2` i `eleven_flash_v2_5`. Eleven v4 Turbo używa po stronie aplikacji WebSocket Text to Dialogue.
 
 ## Soundboard (agent)
 
@@ -96,7 +101,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/plugins/soundboard/slots/0/play" -
 | `summary_text` | string \| null | nie | Skrót (np. z hooka Cursor); ma pierwszeństwo nad `filtered_text`. |
 | `source` | string \| null | nie | Źródło: `manual`, `http`, `cursor`, `cursor-skill`, `quick_hotkey`. |
 | `autoplay` | bool | nie | Po zakończeniu joba emituje zdarzenie `generation:ready` w aplikacji (domyślnie false w API). |
-| `provider` | string \| null | nie | `google` (domyślnie), `voicebox`, `minimax`. |
+| `provider` | string \| null | nie | `google` (domyślnie), `voicebox`, `minimax`, `paradee` (lokalny silnik Python). |
 | `profile_id` | string \| null | nie | Voice Box — id profilu (alternatywa: `voice`). |
 | `language` | string \| null | nie | Voice Box — np. `pl`. Minimax — kod hub (`pl`, `en`) mapowany na API `language_boost` (`Polish`, `English`). Domyślnie `pl`. |
 | `engine` | string \| null | nie | Voice Box — silnik z prefiksu modelu. |
@@ -167,7 +172,7 @@ curl -X POST http://127.0.0.1:8765/minimax/voice-design `
   -H "Content-Type: application/json" `
   -d '{"prompt":"Calm Polish narrator","preview_text":"Podgląd głosu."}'
 
-curl -X DELETE http://127.0.0.1:8765/minimax/voices/my_custom_voice
+curl -X DELETE "http://127.0.0.1:8765/minimax/voices/my_custom_voice?voice_type=voice_cloning"
 
 curl -X POST http://127.0.0.1:8765/minimax/upload-text `
   -H "Content-Type: application/json" `
