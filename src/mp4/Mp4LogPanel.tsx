@@ -9,6 +9,7 @@ interface Props {
   showEtaWhenIdle?: boolean;
   /** Total estimated time the user might wait (for the ETA → progress fraction). */
   totalEstimatedMs?: number | null;
+  onCancel?: () => void;
   className?: string;
 }
 
@@ -16,6 +17,8 @@ const PHASE_LABEL: Record<Mp4ExportState["phase"], string> = {
   idle: "Bezczynny",
   starting: "Startuję…",
   render: "Renderuję…",
+  cancelling: "Zatrzymuję…",
+  cancelled: "Zatrzymano",
   done: "Gotowe",
   error: "Błąd",
 };
@@ -24,6 +27,8 @@ const PHASE_TONE: Record<Mp4ExportState["phase"], string> = {
   idle: "bg-panel2 text-muted",
   starting: "bg-blue-900/40 text-blue-200",
   render: "bg-amber-900/40 text-amber-200",
+  cancelling: "bg-red-900/40 text-red-200",
+  cancelled: "bg-amber-900/40 text-amber-200",
   done: "bg-emerald-900/50 text-emerald-100",
   error: "bg-red-900/50 text-red-100",
 };
@@ -57,6 +62,7 @@ export default function Mp4LogPanel({
   liveEtaMs,
   showEtaWhenIdle = false,
   className = "",
+  onCancel,
 }: Props) {
   const logRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -72,6 +78,10 @@ export default function Mp4LogPanel({
       ? "Zakończono"
       : state.phase === "error"
         ? "Przerwano"
+        : state.phase === "cancelled"
+          ? "Zatrzymano"
+        : state.phase === "cancelling"
+          ? "zatrzymywanie…"
         : liveEtaMs == null
           ? "—"
           : formatClock(liveEtaMs);
@@ -104,6 +114,16 @@ export default function Mp4LogPanel({
           </span>
         </span>
       </div>
+
+      {(state.phase === "starting" || state.phase === "render") && onCancel && (
+        <button
+          type="button"
+          className="self-start rounded border border-red-400/40 px-2.5 py-1 text-[11px] text-red-200 hover:bg-red-950/40"
+          onClick={onCancel}
+        >
+          Zatrzymaj generowanie
+        </button>
+      )}
 
       {showBar && (
         <div
@@ -146,6 +166,9 @@ export default function Mp4LogPanel({
         <div className="text-[11px] text-red-300">
           {state.error}
         </div>
+      )}
+      {state.phase === "cancelled" && (
+        <div className="text-[11px] text-amber-300">Generowanie zatrzymane. Możesz uruchomić eksport ponownie.</div>
       )}
       {state.phase === "done" && state.startedAtMs && state.finishedAtMs && (
         <div className="text-[11px] text-emerald-300">

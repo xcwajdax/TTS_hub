@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
-import type { SaveMode, TextFilterPreset, TextFiltersSettings } from "../../appSettings";
+import type { SaveMode } from "../../appSettings";
 import type { SettingsState } from "../Settings";
-import { PLAYBACK_PREVIEW_LABELS } from "../../lib/activeVoiceContext";
-import { resolvePlaybackPreviewMode } from "../../lib/playbackPreviewRegistry";
 import { voiceboxModelsForPicker } from "../../lib/voiceboxProfile";
 import type { IconSlug } from "../../lib/icons";
 import type { TtsModelInfo } from "../../ttsModels";
 import Icon from "../Icon";
 import ActiveVoiceProfileHero from "../ActiveVoiceProfileHero";
-import CustomFiltersModal from "./CustomFiltersModal";
 import type { SettingsTabId } from "../settings/settingsTabs";
 
 export type SettingsTab = SettingsTabId;
@@ -55,14 +52,10 @@ function saveSubtitleGranularity(value: SubtitleGranularity) {
 }
 
 interface Props {
-  settings: TextFiltersSettings;
-  activePreset: TextFilterPreset;
   ttsSettings: SettingsState;
   activeVoiceProfileId: string | null;
   saveMode: SaveMode;
   saveFormat: string;
-  onSettingsChange: (next: TextFiltersSettings) => void;
-  onPresetUpdate: (preset: TextFilterPreset) => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onSaveModeToggle: () => void;
   voiceboxModels?: TtsModelInfo[];
@@ -108,22 +101,16 @@ function BarBtn({
 }
 
 export default function TextFiltersBar({
-  settings,
-  activePreset,
   ttsSettings,
   activeVoiceProfileId,
   saveMode,
   saveFormat,
-  onSettingsChange,
-  onPresetUpdate,
   onOpenSettings,
   onSaveModeToggle,
   voiceboxModels = [],
   onVoiceboxModelChange,
   onSubtitleGranularityChange,
 }: Props) {
-  const [rulesOpen, setRulesOpen] = useState(false);
-
   // === subtitle granularity (2026-09-09) — local state, synced upward ===
   // Initial value comes from localStorage so the choice persists across
   // composer reloads. Updates fire `onSubtitleGranularityChange` so MainPanel
@@ -135,40 +122,23 @@ export default function TextFiltersBar({
     saveSubtitleGranularity(value);
   };
   useEffect(() => {
-      onSubtitleGranularityChange?.(subtitleGranularity);
-    }, [subtitleGranularity, onSubtitleGranularityChange]);
-
-  const filterPreviewLabel =
-    PLAYBACK_PREVIEW_LABELS[resolvePlaybackPreviewMode(activePreset)];
+    onSubtitleGranularityChange?.(subtitleGranularity);
+  }, [subtitleGranularity, onSubtitleGranularityChange]);
 
   const voiceboxModelOptions =
     ttsSettings.provider === "voicebox"
       ? voiceboxModelsForPicker(voiceboxModels, ttsSettings.model)
       : [];
 
-  const selectPreset = (id: string) => {
-    onSettingsChange({ ...settings, active_preset_id: id });
-  };
-
-  const updatePresetInSettings = (preset: TextFilterPreset) => {
-    onPresetUpdate(preset);
-    onSettingsChange({
-      ...settings,
-      presets: settings.presets.map((p) => (p.id === preset.id ? preset : p)),
-    });
-  };
-
   const autosaveOn = saveMode === "auto";
 
   return (
-    <>
-      <div className="text-filters-bar flex flex-nowrap items-center gap-x-2 px-0 text-xs overflow-x-auto scrollbar-thin">
+      <div className="text-filters-bar px-0 text-xs">
         <ActiveVoiceProfileHero
           ttsSettings={ttsSettings}
           activeVoiceProfileId={activeVoiceProfileId}
-          activePreset={activePreset}
           onOpenSettings={onOpenSettings}
-        />
+        >
 
         {ttsSettings.provider === "voicebox" ? (
           <label className="inline-flex items-center gap-1 text-muted shrink-0">
@@ -189,32 +159,7 @@ export default function TextFiltersBar({
           </label>
         ) : null}
 
-        <label className="inline-flex items-center gap-1 text-muted shrink-0">
-          <span className="hidden md:inline">Filtr</span>
-          <select
-            className="toolbar-select"
-            value={activePreset.id}
-            onChange={(e) => selectPreset(e.target.value)}
-          >
-            {settings.presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <span
-            className="active-voice-context-chip shrink-0 hidden sm:inline-flex"
-            title={`Tryb podglądu odtwarzania: ${filterPreviewLabel}`}
-          >
-            {filterPreviewLabel}
-          </span>
-        </label>
-
         {/* === subtitle granularity dropdown (2026-09-09) === */}
-        {/* Sits next to the existing "Filtr" select and the "Reguły" button
-            so the user sees it as part of the per-generation controls rather
-            than buried in settings. The label text is shown on >= md screens
-            to keep the bar tight on narrow viewports. */}
         <label
           className="inline-flex items-center gap-1 text-muted shrink-0"
           title={SUBTITLE_GRANULARITY_TITLES[subtitleGranularity]}
@@ -234,15 +179,6 @@ export default function TextFiltersBar({
             ))}
           </select>
         </label>
-
-        <button
-          type="button"
-          className="text-xs text-muted hover:text-ink shrink-0 whitespace-nowrap"
-          onClick={() => setRulesOpen(true)}
-          title="Reguły filtrów tekstu"
-        >
-          Reguły{activePreset.custom.length > 0 ? ` (${activePreset.custom.length})` : ""}
-        </button>
 
         <span className="w-px h-4 bg-border/60 shrink-0 mx-0.5" aria-hidden />
 
@@ -270,14 +206,7 @@ export default function TextFiltersBar({
           {saveFormat}
           <Icon name="chevron-down" size={10} className="opacity-60" />
         </button>
+        </ActiveVoiceProfileHero>
       </div>
-
-      <CustomFiltersModal
-        open={rulesOpen}
-        preset={activePreset}
-        onClose={() => setRulesOpen(false)}
-        onChange={updatePresetInSettings}
-      />
-    </>
   );
 }

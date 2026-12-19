@@ -6,7 +6,8 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::app_settings::{
-    AppSettings, CursorIntegration, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX,
+    AppSettings, CursorIntegration, PROVIDER_ELEVENLABS, PROVIDER_GOOGLE, PROVIDER_MINIMAX,
+    PROVIDER_PARADEE, PROVIDER_VOICEBOX,
 };
 use crate::audio::{
     convert_audio_file, prepare_mp3_for_clipboard, AudioFormat, ClipboardAudioTags,
@@ -114,6 +115,8 @@ pub struct GenerateReq {
     pub minimax_pitch: Option<i32>,
     #[serde(default)]
     pub minimax_options: Option<MinimaxSynthesisOptions>,
+    #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
     /// Voice Box `/generate` extras (seed, chunking, normalize). Additive.
     #[serde(default)]
     pub voicebox_options: Option<crate::voicebox::VoiceBoxGenerationOptions>,
@@ -267,10 +270,16 @@ pub fn enqueue_request(state: &AppArc, req: GenerateReq) -> Result<Generation, S
                 .to_ascii_lowercase()
         });
 
-    let allowed_providers = [PROVIDER_GOOGLE, PROVIDER_VOICEBOX, PROVIDER_MINIMAX];
+    let allowed_providers = [
+        PROVIDER_GOOGLE,
+        PROVIDER_VOICEBOX,
+        PROVIDER_MINIMAX,
+        PROVIDER_PARADEE,
+        PROVIDER_ELEVENLABS,
+    ];
     if !allowed_providers.contains(&eff_provider.as_str()) {
         return Err(format!(
-            "unknown provider '{eff_provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX})"
+            "unknown provider '{eff_provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX}, {PROVIDER_PARADEE}, {PROVIDER_ELEVENLABS})"
         ));
     }
     if !settings.is_provider_enabled(&eff_provider) {
@@ -1428,14 +1437,48 @@ fn resolve_template_id(state: &AppArc, explicit: Option<String>) -> Result<Strin
 }
 
 #[tauri::command]
-pub fn export_generation_mp4_to_path(
+pub async fn export_generation_mp4_to_path(
     id: String,
     dest_path: String,
     template_id: Option<String>,
+    app: AppHandle,
     state: State<'_, AppArc>,
 ) -> Result<(), String> {
     let g = resolve_generation_or_err(state.inner(), &id)?;
-    let src = resolve_share_mp4_path(&state, &g, None, template_id, None)?;
+    let _ = app.emit(
+        "mp4-export-progress",
+        crate::video_export::Mp4ExportProgress {
+            id: id.clone(),
+            phase: "start".into(),
+            percent: 0.0,
+            message: "Przygotowuję MP4…".into(),
+            eta_ms: None,
+        },
+    );
+    let app_progress = app.clone();
+    let progress: Arc<dyn Fn(crate::video_export::Mp4ExportProgress) + Send + Sync> =
+        Arc::new(move |p| {
+            let _ = app_progress.emit("mp4-export-progress", &p);
+        });
+    let token = crate::video_export::begin_mp4_export(&id);
+    let token_for_render = token.clone();
+    let state_arc = state.inner().clone();
+    let export_id = id.clone();
+    let resolve_video = crate::video_export::bundled_video_resolver(&app);
+    let src = tauri::async_runtime::spawn_blocking(move || {
+        resolve_share_mp4_path(
+            &state_arc,
+            &g,
+            Some(progress),
+            template_id,
+            Some(&resolve_video),
+            Some(token_for_render),
+        )
+    })
+    .await
+    .map_err(err)?;
+    crate::video_export::finish_mp4_export(&export_id, &token);
+    let src = src?;
     let dest = PathBuf::from(&dest_path);
     if src == dest {
         return Ok(());
@@ -1444,7 +1487,22 @@ pub fn export_generation_mp4_to_path(
         std::fs::create_dir_all(parent).map_err(err)?;
     }
     let _ = std::fs::copy(&src, &dest).map_err(err)?;
+    let _ = app.emit(
+        "mp4-export-progress",
+        crate::video_export::Mp4ExportProgress {
+            id,
+            phase: "done".into(),
+            percent: 1.0,
+            message: "Zapisano MP4 na dysku".into(),
+            eta_ms: Some(0),
+        },
+    );
     Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_generation_mp4_export(id: String) -> bool {
+    crate::video_export::cancel_mp4_export(&id)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1594,27 +1652,15 @@ pub async fn copy_generation_mp4_to_clipboard(
         let _ = app_progress.emit("mp4-export-progress", &p);
     });
 
-    // Build a closure that resolves bundled video resources via Tauri
-    // (so the default `tshub_baner.mp4` shipped under `bundle.resources`
-    // is found even when the user's path field is just a filename).
-    use crate::video_export::VideoPathResolver;
-    use tauri::Manager;
-    let resolver_app = app.clone();
-    let resolve_video: VideoPathResolver = std::sync::Arc::new(move |path: &str| {
-        let p = std::path::PathBuf::from(path);
-        if p.is_file() {
-            return Some(p);
-        }
-        resolver_app
-            .path()
-            .resolve(path, tauri::path::BaseDirectory::Resource)
-            .ok()
-    });
+    let resolve_video = crate::video_export::bundled_video_resolver(&app);
 
     let state_arc = state.inner().clone();
     let gen = g.clone();
     let tpl_id = template_id.clone();
     let resolve_video_for_blocking = resolve_video.clone();
+    let token = crate::video_export::begin_mp4_export(&id);
+    let token_for_render = token.clone();
+    let export_id = id.clone();
     let path = tauri::async_runtime::spawn_blocking(move || {
         resolve_share_mp4_path(
             &state_arc,
@@ -1622,10 +1668,13 @@ pub async fn copy_generation_mp4_to_clipboard(
             Some(progress),
             tpl_id,
             Some(&resolve_video_for_blocking),
+            Some(token_for_render),
         )
     })
     .await
-    .map_err(|e| format!("{e}"))??;
+    .map_err(|e| format!("{e}"))?;
+    crate::video_export::finish_mp4_export(&export_id, &token);
+    let path = path?;
 
     let clip_path = clipboard_share_path(state.inner(), &path, &g)?;
     let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("schowek: {e}"))?;
@@ -1783,6 +1832,7 @@ fn render_share_mp4(
     gen: &Generation,
     dst: &Path,
     progress: Option<Arc<dyn Fn(crate::video_export::Mp4ExportProgress) + Send + Sync>>,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     template: &crate::video_template::VideoTemplate,
     resolve_video: Option<&crate::video_export::VideoPathResolver>,
 ) -> Result<(), String> {
@@ -1937,7 +1987,6 @@ fn render_share_mp4(
         } else {
             None
         },
-        audio_path: audio.clone(),
         footer_line: Some(expand_footer_template(footer_tpl, state, gen)),
         watermark_text: "TTS Hub".to_string(),
         watermark_logo: ensure_default_clipboard_cover(
@@ -1948,6 +1997,7 @@ fn render_share_mp4(
         .ok(),
         export_id: Some(gen.id.clone()),
         progress: progress.clone(),
+        cancel,
         ..Default::default()
     };
     apply_template_to_opts(
@@ -1955,7 +2005,7 @@ fn render_share_mp4(
         template,
         resolve_video,
         animated_overlay_path.as_deref(),
-    );
+    )?;
 
     export_still_video_with_audio(&audio, &cover, dst, &opts).map_err(err)?;
     Ok(())
@@ -2019,6 +2069,7 @@ fn resolve_share_mp4_path(
     progress: Option<Arc<dyn Fn(crate::video_export::Mp4ExportProgress) + Send + Sync>>,
     template_id: Option<String>,
     resolve_video: Option<&crate::video_export::VideoPathResolver>,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<PathBuf, String> {
     if gen.file_path.trim().is_empty() {
         return Err("brak pliku audio dla tej generacji".into());
@@ -2079,7 +2130,7 @@ fn resolve_share_mp4_path(
         let _ = std::fs::remove_file(&dst);
     }
 
-    render_share_mp4(state, gen, &dst, progress, &template, resolve_video)?;
+    render_share_mp4(state, gen, &dst, progress, cancel, &template, resolve_video)?;
     let meta_json = serde_json::to_string_pretty(&cache_meta).map_err(err)?;
     std::fs::write(&meta_path, meta_json).map_err(err)?;
     Ok(dst)
@@ -2102,7 +2153,7 @@ struct VideoCacheMeta {
     updated_at: i64,
 }
 
-const KARAOKE_CACHE_VERSION: u32 = 10;
+const KARAOKE_CACHE_VERSION: u32 = 12;
 
 fn template_render_fingerprint(template: &crate::video_template::VideoTemplate) -> String {
     use std::collections::hash_map::DefaultHasher;
@@ -2406,9 +2457,11 @@ pub struct AppSettingsView {
     pub effective_archive_path: String,
     pub env_api_key_available: bool,
     pub env_minimax_api_key_available: bool,
+    pub env_elevenlabs_api_key_available: bool,
     pub effective_voicebox_url: String,
     pub env_voicebox_url: String,
     pub effective_minimax_configured: bool,
+    pub effective_elevenlabs_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2427,26 +2480,44 @@ pub fn get_app_settings(state: State<'_, AppArc>) -> Result<AppSettingsView, Str
     let paths = read_paths(&state)?;
     let effective_voicebox_url = settings.effective_voicebox_url(&state.env_voicebox_url);
     let effective_minimax_key = settings.effective_minimax_key(&state.env_minimax_key);
+    let effective_elevenlabs_key = settings.effective_elevenlabs_key(&state.env_elevenlabs_key);
     Ok(AppSettingsView {
         settings,
         effective_temp_path: paths.temp.to_string_lossy().to_string(),
         effective_archive_path: paths.archive.to_string_lossy().to_string(),
         env_api_key_available: !state.env_google_key.trim().is_empty(),
         env_minimax_api_key_available: !state.env_minimax_key.trim().is_empty(),
+        env_elevenlabs_api_key_available: !state.env_elevenlabs_key.trim().is_empty(),
         effective_voicebox_url,
         env_voicebox_url: state.env_voicebox_url.clone(),
         effective_minimax_configured: !effective_minimax_key.trim().is_empty(),
+        effective_elevenlabs_configured: !effective_elevenlabs_key.trim().is_empty(),
     })
 }
 
 #[tauri::command]
 pub fn set_app_settings(
-    settings: AppSettings,
+    mut settings: AppSettings,
     state: State<'_, AppArc>,
     app: AppHandle,
 ) -> Result<AppSettingsView, String> {
+    let paradee_was_enabled = state
+        .settings
+        .read()
+        .map_err(err)?
+        .is_provider_enabled(PROVIDER_PARADEE);
+    settings.normalize();
+    let paradee_enabled = settings.is_provider_enabled(PROVIDER_PARADEE);
+    let has_paradee_profiles = settings
+        .voice_profiles
+        .iter()
+        .any(|profile| profile.provider == PROVIDER_PARADEE);
+    if paradee_enabled && (!paradee_was_enabled || !has_paradee_profiles) {
+        seed_paradee_voice_profiles(&mut settings);
+    }
     let prev_safe = state.settings.read().map_err(err)?.safe_mode;
     state.apply_and_save_settings(settings).map_err(err)?;
+    let _ = app.emit_to("main", "app-settings-updated", ());
     let next_safe = state.settings.read().map_err(err)?.safe_mode;
     if prev_safe != next_safe {
         emit_safe_mode_changed(state.inner(), next_safe);
@@ -2454,6 +2525,36 @@ pub fn set_app_settings(
     state.apply_temp_retention().map_err(err)?;
     quick_hotkeys::reload_from_settings(&app, state.inner())?;
     get_app_settings(state)
+}
+
+fn seed_paradee_voice_profiles(settings: &mut AppSettings) {
+    const VOICES: &[(&str, &str)] = &[
+        ("bf_isabella", "Isabella · kobieta · UK"),
+        ("af_heart", "Heart · kobieta · USA"),
+        ("am_puck", "Puck · mężczyzna · USA"),
+        ("bm_fable", "Fable · mężczyzna · UK"),
+    ];
+
+    for (voice, name) in VOICES {
+        if settings
+            .voice_profiles
+            .iter()
+            .any(|profile| profile.provider == PROVIDER_PARADEE && profile.voice == *voice)
+        {
+            continue;
+        }
+        settings
+            .voice_profiles
+            .push(crate::voice_profiles::TtsVoiceProfile {
+                id: format!("paradee-{voice}"),
+                name: format!("{name} · Paradee"),
+                provider: PROVIDER_PARADEE.to_string(),
+                model: "paradee:1.2".to_string(),
+                voice: (*voice).to_string(),
+                ..crate::voice_profiles::TtsVoiceProfile::default()
+            });
+    }
+    crate::voice_profiles::normalize_voice_profiles(&mut settings.voice_profiles);
 }
 
 #[tauri::command]
@@ -2656,6 +2757,41 @@ pub async fn probe_minimax(api_key: String) -> Result<ProbeResult, String> {
             profile_count: None,
         }),
     }
+}
+
+#[tauri::command]
+pub async fn probe_elevenlabs(api_key: String) -> Result<ProbeResult, String> {
+    match crate::elevenlabs::ElevenLabsClient::new(api_key)
+        .probe()
+        .await
+    {
+        Ok(count) => Ok(ProbeResult {
+            ok: true,
+            message: format!("Połączenie ElevenLabs OK · {count} głosów"),
+            model_count: None,
+            profile_count: Some(count),
+        }),
+        Err(e) => Ok(ProbeResult {
+            ok: false,
+            message: format!("{e:#}"),
+            model_count: None,
+            profile_count: None,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn list_elevenlabs_models(
+    state: State<'_, AppArc>,
+) -> Result<Vec<crate::elevenlabs::ElevenLabsModel>, String> {
+    state.elevenlabs.list_models().await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn list_elevenlabs_voices(
+    state: State<'_, AppArc>,
+) -> Result<Vec<crate::elevenlabs::ElevenLabsVoice>, String> {
+    state.elevenlabs.list_voices().await.map_err(err)
 }
 
 #[tauri::command]
@@ -3146,11 +3282,61 @@ fn merge_minimax_cloned_voices(
                 name,
                 created_at: v.created_at,
                 output_vol: local_entry.and_then(|l| l.output_vol).or(v.output_vol),
+                pending_activation_until: None,
             }
         })
         .collect();
+    let now = chrono::Utc::now().timestamp();
+    for voice in local {
+        if voice
+            .pending_activation_until
+            .is_some_and(|until| until > now)
+            && !out.iter().any(|v| v.voice_id == voice.voice_id)
+        {
+            out.push(voice.clone());
+        }
+    }
     out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     out
+}
+
+#[cfg(test)]
+mod minimax_clone_sync_tests {
+    use super::*;
+
+    fn voice(pending_activation_until: Option<i64>) -> MinimaxClonedVoice {
+        MinimaxClonedVoice {
+            voice_id: "test_clone".into(),
+            name: "Local name".into(),
+            created_at: chrono::Utc::now().timestamp(),
+            output_vol: Some(2.0),
+            pending_activation_until,
+        }
+    }
+
+    #[test]
+    fn pending_clone_survives_repeated_sync_until_activation_deadline() {
+        let fresh = voice(Some(chrono::Utc::now().timestamp() + 3600));
+        let first = merge_minimax_cloned_voices(&[fresh], &[]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(merge_minimax_cloned_voices(&first, &[]).len(), 1);
+        assert!(merge_minimax_cloned_voices(&[voice(Some(0))], &[]).is_empty());
+        assert!(merge_minimax_cloned_voices(&[voice(None)], &[]).is_empty());
+    }
+
+    #[test]
+    fn api_confirmation_clears_pending_state_and_preserves_customization() {
+        let local = voice(Some(chrono::Utc::now().timestamp() + 3600));
+        let mut api = voice(None);
+        api.name = "API name".into();
+        api.output_vol = None;
+        let merged = merge_minimax_cloned_voices(&[local], &[api]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].name, "Local name");
+        assert_eq!(merged[0].output_vol, Some(2.0));
+        assert_eq!(merged[0].pending_activation_until, None);
+        assert!(merge_minimax_cloned_voices(&merged, &[]).is_empty());
+    }
 }
 
 fn sanitize_minimax_voice_refs(settings: &mut AppSettings, api_cloned: &[MinimaxClonedVoice]) {
@@ -3216,6 +3402,7 @@ pub async fn minimax_clone_voice_impl(
     prompt_text: Option<String>,
     clone_options: MinimaxCloneOptions,
 ) -> Result<MinimaxClonedVoice, String> {
+    crate::minimax_options::validate_voice_id(&voice_id)?;
     let source_bytes = std::fs::read(&source_path).map_err(err)?;
     let filename = std::path::Path::new(&source_path)
         .file_name()
@@ -3264,6 +3451,7 @@ pub async fn minimax_clone_voice_impl(
         name: name.trim().to_string(),
         created_at: chrono::Utc::now().timestamp(),
         output_vol: None,
+        pending_activation_until: Some(chrono::Utc::now().timestamp() + 7 * 24 * 60 * 60),
     };
     {
         let mut settings = state.settings.write().map_err(err)?;
@@ -3338,6 +3526,7 @@ pub async fn minimax_design_voice(
         name: format!("Design: {}", prompt.chars().take(40).collect::<String>()),
         created_at: chrono::Utc::now().timestamp(),
         output_vol: None,
+        pending_activation_until: None,
     };
     {
         let mut settings = state.settings.write().map_err(err)?;

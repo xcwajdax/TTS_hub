@@ -12,7 +12,7 @@ use crate::paths::AppPaths;
 pub const AVATAR_SIZE: u32 = 512;
 
 const VALID_SOURCES: &[&str] = &["manual", "http", "cursor", "cursor-skill", "quick_hotkey"];
-const VALID_PROVIDERS: &[&str] = &["google", "minimax", "voicebox"];
+const VALID_PROVIDERS: &[&str] = &["google", "minimax", "voicebox", "elevenlabs", "paradee"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

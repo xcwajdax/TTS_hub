@@ -33,6 +33,15 @@ pub enum VideoLayer {
             default = "default_object_fit"
         )]
         object_fit: String,
+        /// Mouth split line for animated_avatar (0.1–0.9). `0.0` means
+        /// "use the voice profile default". Only meaningful when
+        /// `mode == "animated_avatar"`.
+        #[serde(default, alias = "mouth_y_ratio")]
+        mouth_y_ratio: f32,
+        /// Per-cover physics override for animated_avatar. `None` means
+        /// "fall back to the voice profile default".
+        #[serde(default, alias = "mouth_physics")]
+        mouth_physics: Option<crate::avatar_physics::MouthPhysicsParams>,
     },
     #[serde(rename = "karaoke")]
     Karaoke {
@@ -48,6 +57,18 @@ pub enum VideoLayer {
         primary_color: String,
         #[serde(alias = "highlight_color")]
         highlight_color: String,
+        #[serde(
+            default = "default_karaoke_background_color",
+            alias = "background_color"
+        )]
+        background_color: String,
+        #[serde(
+            default = "default_karaoke_background_opacity",
+            alias = "background_opacity"
+        )]
+        background_opacity: f32,
+        #[serde(default = "default_karaoke_highlight_mode", alias = "highlight_mode")]
+        highlight_mode: String,
         outline: u32,
         alignment: u32,
         #[serde(default = "default_karaoke_scroll_mode", alias = "scroll_mode")]
@@ -183,6 +204,18 @@ fn default_karaoke_scroll_mode() -> String {
     "classic".to_string()
 }
 
+fn default_karaoke_background_color() -> String {
+    "#000000".to_string()
+}
+
+fn default_karaoke_background_opacity() -> f32 {
+    0.55
+}
+
+fn default_karaoke_highlight_mode() -> String {
+    "smooth".to_string()
+}
+
 fn default_custom_text_font() -> String {
     "Arial".to_string()
 }
@@ -296,6 +329,8 @@ impl VideoTemplate {
                     },
                     mode: "profile".to_string(),
                     object_fit: "contain".to_string(),
+                    mouth_y_ratio: 0.0,
+                    mouth_physics: None,
                 },
                 VideoLayer::Karaoke {
                     id: "karaoke".to_string(),
@@ -311,6 +346,9 @@ impl VideoTemplate {
                     font_size: 40,
                     primary_color: "#A8B0C0".to_string(),
                     highlight_color: "#FFD700".to_string(),
+                    background_color: default_karaoke_background_color(),
+                    background_opacity: default_karaoke_background_opacity(),
+                    highlight_mode: default_karaoke_highlight_mode(),
                     outline: 3,
                     alignment: 2,
                     scroll_mode: default_karaoke_scroll_mode(),
@@ -365,28 +403,10 @@ impl VideoTemplate {
         Ok(())
     }
 
-    pub fn cover_layer(&self) -> Option<&VideoLayer> {
-        self.layers
-            .iter()
-            .find(|l| matches!(l, VideoLayer::Cover { .. }))
-    }
-
     pub fn karaoke_layer(&self) -> Option<&VideoLayer> {
         self.layers
             .iter()
             .find(|l| matches!(l, VideoLayer::Karaoke { visible: true, .. }))
-    }
-
-    pub fn footer_layer(&self) -> Option<&VideoLayer> {
-        self.layers
-            .iter()
-            .find(|l| matches!(l, VideoLayer::Footer { visible: true, .. }))
-    }
-
-    pub fn watermark_layer(&self) -> Option<&VideoLayer> {
-        self.layers
-            .iter()
-            .find(|l| matches!(l, VideoLayer::Watermark { visible: true, .. }))
     }
 }
 
@@ -547,6 +567,8 @@ pub fn preset_portrait_916() -> VideoTemplate {
             },
             mode: "profile".to_string(),
             object_fit: "contain".to_string(),
+            mouth_y_ratio: 0.0,
+            mouth_physics: None,
         },
         VideoLayer::Karaoke {
             id: "karaoke".to_string(),
@@ -562,6 +584,9 @@ pub fn preset_portrait_916() -> VideoTemplate {
             font_size: 42,
             primary_color: "#A8B0C0".to_string(),
             highlight_color: "#FFD700".to_string(),
+            background_color: default_karaoke_background_color(),
+            background_opacity: default_karaoke_background_opacity(),
+            highlight_mode: default_karaoke_highlight_mode(),
             outline: 3,
             alignment: 2,
             scroll_mode: default_karaoke_scroll_mode(),
@@ -615,6 +640,8 @@ pub fn preset_landscape_169() -> VideoTemplate {
             },
             mode: "profile".to_string(),
             object_fit: "contain".to_string(),
+            mouth_y_ratio: 0.0,
+            mouth_physics: None,
         },
         VideoLayer::Karaoke {
             id: "karaoke".to_string(),
@@ -630,6 +657,9 @@ pub fn preset_landscape_169() -> VideoTemplate {
             font_size: 38,
             primary_color: "#A8B0C0".to_string(),
             highlight_color: "#FFD700".to_string(),
+            background_color: default_karaoke_background_color(),
+            background_opacity: default_karaoke_background_opacity(),
+            highlight_mode: default_karaoke_highlight_mode(),
             outline: 3,
             alignment: 2,
             scroll_mode: default_karaoke_scroll_mode(),
@@ -745,6 +775,9 @@ mod tests {
             font_size: 40,
             primary_color: "#fff".into(),
             highlight_color: "#ff0".into(),
+            background_color: "#000".into(),
+            background_opacity: 0.55,
+            highlight_mode: "smooth".into(),
             outline: 2,
             alignment: 2,
             scroll_mode: "line-focus".into(),

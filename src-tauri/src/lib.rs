@@ -1,6 +1,10 @@
 mod app_settings;
 mod audio;
 mod audio_output_devices;
+mod avatar_layer;
+mod avatar_physics;
+mod avatar_render;
+mod avatar_split;
 mod avatars;
 mod chat;
 mod commands;
@@ -8,6 +12,7 @@ mod config;
 mod cursor_integration;
 mod db;
 mod editor_quick_gen;
+mod elevenlabs;
 mod ephemeral;
 mod fast_work;
 mod fast_work_export;
@@ -20,6 +25,7 @@ mod menu;
 mod minimax;
 mod minimax_options;
 mod minimax_subtitles;
+mod paradee;
 mod paths;
 mod playback_toast_window;
 mod plugins;
@@ -121,6 +127,9 @@ fn run_full() {
             commands::write_text_file,
             commands::export_generation_to_path,
             commands::export_generation_mp4_to_path,
+            commands::cancel_generation_mp4_export,
+            commands::get_generation_subtitles,
+            commands::export_generation_subtitles,
             commands::copy_generation_mp4_to_clipboard,
             video_commands::list_video_templates,
             video_commands::get_video_template,
@@ -144,6 +153,7 @@ fn run_full() {
             commands::probe_google,
             commands::probe_voicebox,
             commands::probe_minimax,
+            commands::probe_elevenlabs,
             commands::open_quick_setup_window,
             commands::close_quick_setup_window,
             commands::test_quick_hotkey_preset,
@@ -182,6 +192,8 @@ fn run_full() {
             commands::sync_voicebox_profile_avatars,
             commands::minimax_health,
             commands::list_minimax_models,
+            commands::list_elevenlabs_models,
+            commands::list_elevenlabs_voices,
             commands::list_minimax_languages,
             commands::list_minimax_preset_voices,
             commands::list_minimax_cloned_voices,
@@ -238,6 +250,9 @@ fn run_full() {
             commands::delete_voice_avatar,
             commands::pick_avatar_image,
             commands::open_avatars_folder,
+            commands::preview_avatar_split,
+            commands::set_voice_avatar_mouth,
+            commands::render_avatar_mp4,
             commands::get_plugins,
             commands::install_plugin,
             commands::uninstall_plugin,

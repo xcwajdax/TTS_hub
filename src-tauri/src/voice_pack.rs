@@ -197,6 +197,8 @@ pub struct VoicePackProfilePayload {
     #[serde(default)]
     pub minimax_options: Option<crate::minimax::MinimaxSynthesisOptions>,
     #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
+    #[serde(default)]
     pub voicebox_options: Option<crate::voicebox::VoiceBoxGenerationOptions>,
     #[serde(default)]
     pub multi_speaker: bool,
@@ -242,6 +244,7 @@ impl VoicePackProfilePayload {
             minimax_vol: profile.minimax_vol,
             minimax_pitch: profile.minimax_pitch,
             minimax_options: profile.minimax_options.clone(),
+            elevenlabs_options: profile.elevenlabs_options.clone(),
             voicebox_options: profile.voicebox_options.clone(),
             multi_speaker: profile.multi_speaker,
             speakers: profile.speakers.clone(),
@@ -315,6 +318,7 @@ pub fn manifest_to_profile(manifest: &VoicePackManifest) -> TtsVoiceProfile {
         minimax_vol: p.minimax_vol,
         minimax_pitch: p.minimax_pitch,
         minimax_options: p.minimax_options.clone(),
+        elevenlabs_options: p.elevenlabs_options.clone(),
         voicebox_options: p.voicebox_options.clone(),
         multi_speaker: p.multi_speaker,
         speakers: p.speakers.clone(),
@@ -322,6 +326,8 @@ pub fn manifest_to_profile(manifest: &VoicePackManifest) -> TtsVoiceProfile {
         last_preview_at: None,
         shortcut: None,
         shortcut_enabled: false,
+        mouth_y_ratio: 0.55,
+        mouth_physics: None,
     };
     profile.normalize();
     profile
@@ -469,10 +475,13 @@ mod tests {
             minimax_vol: None,
             minimax_pitch: None,
             minimax_options: None,
+            elevenlabs_options: None,
             voicebox_options: None,
             multi_speaker: false,
             speakers: vec![],
             last_preview: Some("should not export".to_string()),
+            mouth_y_ratio: 0.55,
+            mouth_physics: None,
             last_preview_at: Some(123),
             shortcut: Some("F9".to_string()),
             shortcut_enabled: true,

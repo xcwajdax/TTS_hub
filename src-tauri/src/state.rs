@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::app_settings::AppSettings;
 use crate::config::Config;
 use crate::db::Db;
+use crate::elevenlabs::ElevenLabsClient;
 use crate::ephemeral::EphemeralStore;
 use crate::google::GoogleTts;
 use crate::job_queue::JobQueue;
@@ -24,10 +25,12 @@ pub struct AppState {
     pub env_google_key: String,
     pub env_voicebox_url: String,
     pub env_minimax_key: String,
+    pub env_elevenlabs_key: String,
     pub db: Db,
     pub tts: GoogleTts,
     pub voicebox: VoiceBoxClient,
     pub minimax: MinimaxClient,
+    pub elevenlabs: ElevenLabsClient,
     pub session_id: String,
     pub job_queue: OnceLock<Arc<JobQueue>>,
     pub roleplay_queue: OnceLock<Arc<RoleplayQueue>>,
@@ -47,6 +50,7 @@ impl AppState {
         let env_google_key = cfg.google_api_key.clone();
         let env_voicebox_url = cfg.voicebox_base_url.clone();
         let env_minimax_key = cfg.minimax_api_key.clone();
+        let env_elevenlabs_key = cfg.elevenlabs_api_key.clone();
 
         let mut paths = AppPaths::initialize()?;
         let settings_path = paths.settings_file.clone();
@@ -58,6 +62,8 @@ impl AppState {
         let tts = GoogleTts::new(settings.active_google_key(&env_google_key));
         let voicebox = VoiceBoxClient::new(settings.effective_voicebox_url(&env_voicebox_url));
         let minimax = MinimaxClient::new(settings.effective_minimax_key(&env_minimax_key));
+        let elevenlabs =
+            ElevenLabsClient::new(settings.effective_elevenlabs_key(&env_elevenlabs_key));
         let session_id = Uuid::new_v4().to_string();
         let soundboard_path = soundboard_settings_path(&paths);
         let soundboard = SoundboardSettings::load(&soundboard_path)?;
@@ -83,10 +89,12 @@ impl AppState {
             env_google_key,
             env_voicebox_url,
             env_minimax_key,
+            env_elevenlabs_key,
             db,
             tts,
             voicebox,
             minimax,
+            elevenlabs,
             session_id,
             job_queue: OnceLock::new(),
             roleplay_queue: OnceLock::new(),
@@ -130,6 +138,8 @@ impl AppState {
             .set_base_url(settings.effective_voicebox_url(&self.env_voicebox_url));
         self.minimax
             .set_api_key(settings.effective_minimax_key(&self.env_minimax_key));
+        self.elevenlabs
+            .set_api_key(settings.effective_elevenlabs_key(&self.env_elevenlabs_key));
 
         {
             let mut paths = self.paths.write().map_err(|e| anyhow::anyhow!("{e}"))?;

@@ -46,4 +46,14 @@ export const QUICK_SETUP_HELP: Record<QuickSetupHelpTopic, HelpSection> = {
       "Klucz API z platform.minimax.io. Test nawiązuje krótkie połączenie WebSocket (bez generowania audio). Klucz możesz też ustawić jako MINIMAX_API_KEY w studios.env.",
     links: [{ label: "MiniMax Platform", href: "https://platform.minimax.io/" }],
   },
+  paradee: {
+    title: "Paradee (lokalny)",
+    body:
+      "Paradee działa na tym komputerze i nie wymaga klucza API ani połączenia z usługą TTS. Aplikacja wybiera interpreter z PATH z działającym pakietem paradee; można go wskazać zmienną TTSHUB_PYTHON.",
+  },
+  elevenlabs: {
+    title: "ElevenLabs",
+    body: "Wprowadź klucz API z konta ElevenLabs. Klucz możesz też ustawić jako ELEVENLABS_API_KEY w studios.env. Lista głosów i modeli jest pobierana z konta.",
+    links: [{ label: "Klucze API ElevenLabs", href: "https://elevenlabs.io/app/settings/api-keys" }],
+  },
 };

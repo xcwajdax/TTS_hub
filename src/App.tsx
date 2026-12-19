@@ -144,7 +144,7 @@ function AppInner({
 
   useEffect(() => {
     if (isMockUiMode()) {
-      setEnabledProviders(["google", "minimax", "voicebox"]);
+      setEnabledProviders(["google", "minimax", "voicebox", "paradee"]);
       return;
     }
     if (!isTauriApp()) return;
@@ -840,6 +840,7 @@ function AppInner({
             onGenerated={onGenerated}
             onError={setError}
             settings={ttsSettings.settings}
+            onSettingsChange={ttsSettings.setSettings}
             voiceboxProfiles={ttsSettings.voiceboxProfiles}
             voiceboxModels={ttsSettings.voiceboxModels}
             activeVoiceProfileId={activeVoiceProfileId}
@@ -944,7 +945,7 @@ export default function App() {
 
   useEffect(() => {
     if (isMockUiMode()) {
-      setEnabledProviders(["google", "minimax", "voicebox"]);
+      setEnabledProviders(["google", "minimax", "voicebox", "paradee"]);
       return;
     }
     if (!inTauri) return;
@@ -970,6 +971,21 @@ export default function App() {
     return () => {
       unlisten?.();
     };
+  }, [inTauri]);
+
+  useEffect(() => {
+    if (!inTauri) return;
+    let unlisten: (() => void) | undefined;
+    void listen("app-settings-updated", () => {
+      void getAppSettings().then((view) => {
+        setEnabledProviders(view.enabled_providers);
+        setVoiceProfilesForMp4(view.voice_profiles ?? []);
+        window.dispatchEvent(new Event(VOICE_PROFILES_CHANGED));
+      });
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
   }, [inTauri]);
 
   // Listen for "open MP4 studio for generation X" requests from history items,

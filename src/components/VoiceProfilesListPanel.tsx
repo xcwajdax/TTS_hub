@@ -26,18 +26,31 @@ function ProviderGroupHeading({
   label,
   count,
   headingId,
+  collapsed,
+  onToggle,
 }: {
   provider: string;
   label: string;
   count: number;
   headingId: string;
+  collapsed: boolean;
+  onToggle: () => void;
 }) {
   const badge = providerBadgeMeta(provider);
   return (
     <h3 id={headingId} className="voice-profile-chat-group-heading">
-      <img src={badge.iconUrl} alt="" className="size-3.5 object-contain shrink-0" draggable={false} />
-      <span className="truncate">{label}</span>
-      <span className="ml-auto tabular-nums text-muted/80 font-medium">{count}</span>
+      <button
+        type="button"
+        className="flex w-full min-w-0 items-center gap-1.5 text-left"
+        aria-expanded={!collapsed}
+        aria-label={`${collapsed ? "Rozwiń" : "Zwiń"} grupę ${label}`}
+        onClick={onToggle}
+      >
+        <span aria-hidden="true" className="w-3 text-center text-muted/80">{collapsed ? "▸" : "▾"}</span>
+        <img src={badge.iconUrl} alt="" className="size-3.5 object-contain shrink-0" draggable={false} />
+        <span className="truncate">{label}</span>
+        <span className="ml-auto tabular-nums text-muted/80 font-medium">{count}</span>
+      </button>
     </h3>
   );
 }
@@ -64,6 +77,14 @@ export default function VoiceProfilesListPanel({
   onProfileDeleted,
 }: Props) {
   const [profiles, setProfiles] = useState<TtsVoiceProfile[]>([]);
+  const [collapsedProviders, setCollapsedProviders] = useState<string[]>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem("ttsHub.voiceProfiles.collapsedProviders") ?? "[]");
+      return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    } catch {
+      return [];
+    }
+  });
   const [rerouteProfileId, setRerouteProfileId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     profile: TtsVoiceProfile;
@@ -98,6 +119,19 @@ export default function VoiceProfilesListPanel({
 
   const groups = useMemo(() => groupProfilesByProvider(profiles), [profiles]);
   const listed = useMemo(() => groups.flatMap((g) => g.profiles), [groups]);
+  const toggleProvider = (provider: string) => {
+    setCollapsedProviders((current) => {
+      const next = current.includes(provider)
+        ? current.filter((item) => item !== provider)
+        : [...current, provider];
+      try {
+        localStorage.setItem("ttsHub.voiceProfiles.collapsedProviders", JSON.stringify(next));
+      } catch {
+        // Keep the toggle usable when browser storage is unavailable.
+      }
+      return next;
+    });
+  };
 
   const selectedProfile = useMemo(
     () => listed.find((p) => p.id === activeProfileId) ?? null,
@@ -191,7 +225,7 @@ export default function VoiceProfilesListPanel({
         }`}
       >
         <p className="text-muted leading-snug text-[10px] flex-1 min-w-0">
-          Profile są zgrupowane według providera. Kliknij, aby wybrać. PPM — edycja, Voice Pack, reroute lub usunięcie.
+          Profile są zgrupowane według providera. Kliknij nagłówek, aby zwinąć grupę; kliknij profil, aby go wybrać. PPM — edycja, Voice Pack, reroute lub usunięcie.
           {rerouteProfileId ? (
             <>
               {" "}
@@ -223,7 +257,10 @@ export default function VoiceProfilesListPanel({
               provider={group.provider}
               label={group.label}
               count={group.profiles.length}
+              collapsed={collapsedProviders.includes(group.provider)}
+              onToggle={() => toggleProvider(group.provider)}
             />
+            <div id={`vp-provider-content-${group.provider}`} hidden={collapsedProviders.includes(group.provider)}>
             {group.profiles.map((profile) => {
               const preview = previewTextForProfile(profile, recentGenerations);
               const selected = profile.id === activeProfileId;
@@ -249,6 +286,7 @@ export default function VoiceProfilesListPanel({
                 />
               );
             })}
+            </div>
           </section>
         ))}
       </div>

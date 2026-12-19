@@ -11,9 +11,9 @@ use crate::video_library::{
     list_video_exports as db_list_video_exports, new_export_id, VideoExportRecord,
 };
 use crate::video_template::{
-    delete_user_template, duplicate_template, ensure_builtin_template, list_template_metas,
-    load_template_by_id, preset_landscape_169, preset_portrait_916, save_template_file,
-    template_file_path, VideoTemplate, VideoTemplateMeta,
+    delete_user_template, duplicate_template, list_template_metas, load_template_by_id,
+    preset_landscape_169, preset_portrait_916, save_template_file, template_file_path,
+    VideoTemplate, VideoTemplateMeta,
 };
 
 type AppArc = Arc<AppState>;
@@ -143,12 +143,6 @@ pub async fn copy_video_export_to_clipboard(
     Ok(())
 }
 
-pub fn ensure_video_subsystem(state: &AppArc) -> Result<(), String> {
-    let paths = read_paths(state)?;
-    ensure_builtin_template(&paths.root).map_err(err)?;
-    Ok(())
-}
-
 pub fn insert_archived_export(state: &AppArc, record: &VideoExportRecord) -> Result<(), String> {
     insert_video_export(&state.db, record).map_err(err)
 }
@@ -195,6 +189,7 @@ pub struct VideoTemplatePreviewResult {
 
 #[tauri::command]
 pub fn preview_video_template_frame(
+    app: tauri::AppHandle,
     template: VideoTemplate,
     state: State<'_, AppArc>,
 ) -> Result<VideoTemplatePreviewResult, String> {
@@ -216,9 +211,10 @@ pub fn preview_video_template_frame(
     });
 
     let mut opts = ShareVideoExportOptions::default();
-    crate::video_export::apply_template_to_opts(&mut opts, &template, None);
+    let resolver = crate::video_export::bundled_video_resolver(&app);
+    crate::video_export::apply_template_to_opts(&mut opts, &template, Some(&resolver), None)?;
     opts.footer_line = Some("Przykładowy głos · model · 0:30 · TTS Hub".to_string());
-    opts.fallback_karaoke_text = Some(
+    opts.karaoke_text = Some(
         "To jest przykładowa linia karaoke do podglądu szablonu wideo. \
          Druga linia jedzie w górę gdy skończy się pierwsza. \
          Trzecia zostaje na środku i świeci jaśniej od sąsiadów. \

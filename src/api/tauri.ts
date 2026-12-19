@@ -245,6 +245,10 @@ export async function copyGenerationMp4ToClipboard(
   });
 }
 
+export async function cancelGenerationMp4Export(id: string): Promise<boolean> {
+  return invoke<boolean>("cancel_generation_mp4_export", { id });
+}
+
 export async function copyGenerationAudioToClipboard(
   id: string,
   format: AudioFormat = "mp3",
@@ -329,6 +333,12 @@ export async function probeVoicebox(baseUrl: string): Promise<ProbeResult> {
 export async function probeMinimax(apiKey: string): Promise<ProbeResult> {
   return invoke<ProbeResult>("probe_minimax", { apiKey });
 }
+
+export interface ElevenLabsVoice { voice_id: string; name: string; category?: string | null; labels: Record<string, string>; preview_url?: string | null; }
+export interface ElevenLabsModel { model_id: string; name: string; languages: unknown[]; can_do_text_to_speech: boolean; }
+export async function probeElevenLabs(apiKey: string): Promise<ProbeResult> { return invoke<ProbeResult>("probe_elevenlabs", { apiKey }); }
+export async function listElevenLabsVoices(): Promise<ElevenLabsVoice[]> { return invoke<ElevenLabsVoice[]>("list_elevenlabs_voices"); }
+export async function listElevenLabsModels(): Promise<ElevenLabsModel[]> { return invoke<ElevenLabsModel[]>("list_elevenlabs_models"); }
 
 export async function openQuickSetupWindow(): Promise<void> {
   return invoke("open_quick_setup_window");
@@ -736,8 +746,11 @@ export async function minimaxDesignVoice(params: {
   });
 }
 
-export async function minimaxDeleteVoice(voiceId: string): Promise<void> {
-  return invoke<void>("minimax_delete_voice", { voiceId });
+export async function minimaxDeleteVoice(
+  voiceId: string,
+  voiceType: "voice_cloning" | "voice_generation",
+): Promise<void> {
+  return invoke<void>("minimax_delete_voice", { voiceId, voiceType });
 }
 
 export async function minimaxUploadTextFile(filePath: string): Promise<number> {
@@ -1262,4 +1275,89 @@ export async function chatReplayMessage(messageId: string): Promise<string> {
 
 export async function chatListRecentSources(): Promise<[string, number][]> {
   return invoke<[string, number][]>("chat_list_recent_sources");
+}
+
+// ===========================================================================
+// Avatar MP4 layer (animated_avatar cover)
+// ===========================================================================
+
+export interface AvatarSplitResult {
+  topPath: string;
+  bottomPath: string;
+  mouthYPixel: number;
+  width: number;
+  height: number;
+}
+
+export interface AvatarRenderProgress {
+  phase: string;
+  percent: number;
+  message: string;
+}
+
+export interface CoverMouthPhysicsJson {
+  reaction_time_ms: number;
+  bounce_amplitude_px: number;
+  rotation_deg: number;
+  rotation_damping: number;
+  gravity_y: number;
+  mass: number;
+  pivot_y_ratio: number;
+  rng_seed?: number;
+}
+
+export async function previewAvatarSplit(
+  provider: string,
+  voiceId: string,
+  mouthYRatio: number,
+): Promise<AvatarSplitResult> {
+  return invoke<AvatarSplitResult>("preview_avatar_split", {
+    provider,
+    voiceId,
+    mouthYRatio,
+  });
+}
+
+export async function setVoiceAvatarMouth(
+  voiceId: string,
+  provider: string,
+  mouthYRatio: number,
+): Promise<void> {
+  return invoke<void>("set_voice_avatar_mouth", {
+    voiceId,
+    provider,
+    mouthYRatio,
+  });
+}
+
+/**
+ * Render an MP4 with an animated avatar cover for the given generation.
+ * The function subscribes to `mp4-avatar-render-progress` events for live
+ * progress updates, then resolves with the absolute path to the produced MP4.
+ */
+export async function renderAvatarMp4(
+  id: string,
+  options: {
+    mouthYRatio?: number | null;
+    physicsJson?: string | null;
+    subtitleMode?: "hard-burn" | "soft-subs" | "no-subs" | null;
+    background?: string | null;
+    onProgress?: (p: AvatarRenderProgress) => void;
+  } = {},
+): Promise<string> {
+  const { Channel } = await import("@tauri-apps/api/core");
+  let channel: InstanceType<typeof Channel<AvatarRenderProgress>> | null = null;
+  if (options.onProgress) {
+    const onProgress = options.onProgress;
+    channel = new Channel<AvatarRenderProgress>();
+    channel.onmessage = onProgress;
+  }
+  return invoke<string>("render_avatar_mp4", {
+    id,
+    mouthYRatio: options.mouthYRatio ?? null,
+    physicsJson: options.physicsJson ?? null,
+    subtitleMode: options.subtitleMode ?? null,
+    background: options.background ?? null,
+    progress: channel,
+  });
 }

@@ -523,7 +523,7 @@ pub fn write_karaoke_ass_with_layout(
         _ => 5,
     };
     let events = match layout.scroll_mode {
-        KaraokeScrollMode::Classic => classic_events(words),
+        KaraokeScrollMode::Classic => classic_events(words, layout),
         KaraokeScrollMode::LineFocus => line_focus_events(words, layout),
         KaraokeScrollMode::Smooth => smooth_events(words, layout),
     };
@@ -553,7 +553,7 @@ pub fn write_karaoke_ass_with_layout(
     Ok(())
 }
 
-fn classic_events(words: &[TimedWord]) -> String {
+fn classic_events(words: &[TimedWord], layout: &KaraokeAssLayout) -> String {
     let lines = group_words_into_lines(words, 34, 8);
     let mut events = String::new();
     for line in lines {
@@ -960,6 +960,73 @@ mod tests {
         assert_eq!(words[0].end_ms, 2000);
     }
 
+    #[test]
+    fn applies_phoneme_timings_to_original_generation_text() {
+        let timings = vec![
+            TimedWord {
+                text: "Cz".into(),
+                start_ms: 0,
+                end_ms: 100,
+            },
+            TimedWord {
+                text: "eść".into(),
+                start_ms: 100,
+                end_ms: 300,
+            },
+            TimedWord {
+                text: ",".into(),
+                start_ms: 300,
+                end_ms: 340,
+            },
+            TimedWord {
+                text: "świ".into(),
+                start_ms: 500,
+                end_ms: 650,
+            },
+            TimedWord {
+                text: "ecie!".into(),
+                start_ms: 650,
+                end_ms: 900,
+            },
+        ];
+
+        let words = apply_timings_to_source_text("Cześć, świecie!", &timings);
+
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Cześć,", "świecie!"]
+        );
+        assert_eq!((words[0].start_ms, words[0].end_ms), (0, 340));
+        assert_eq!((words[1].start_ms, words[1].end_ms), (500, 900));
+    }
+
+    #[test]
+    fn provider_text_never_replaces_original_karaoke_text() {
+        let timings = vec![TimedWord {
+            text: "tekst-zwrócony-przez-provider".into(),
+            start_ms: 120,
+            end_ms: 1120,
+        }];
+
+        let words = apply_timings_to_source_text("Oryginalny tekst TTS.", &timings);
+
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Oryginalny", "tekst", "TTS."]
+        );
+        assert_eq!(words.first().map(|word| word.start_ms), Some(120));
+        assert_eq!(words.last().map(|word| word.end_ms), Some(1120));
+        assert!(words
+            .windows(2)
+            .all(|pair| pair[0].end_ms <= pair[1].start_ms));
+    }
+
     fn sample_words() -> Vec<TimedWord> {
         (0..12)
             .map(|i| TimedWord {
@@ -983,6 +1050,7 @@ mod tests {
             clip: Some((40, 900, 640, 280)),
             scroll_mode: KaraokeScrollMode::LineFocus,
             audio_end_ms: Some(5000),
+            ..KaraokeAssLayout::classic(720, 1280, 42, 80)
         };
         write_karaoke_ass_with_layout(&sample_words(), &path, &layout).unwrap();
         let body = std::fs::read_to_string(&path).unwrap();
@@ -1006,6 +1074,7 @@ mod tests {
             clip: Some((40, 880, 640, 320)),
             scroll_mode: KaraokeScrollMode::Smooth,
             audio_end_ms: Some(5000),
+            ..KaraokeAssLayout::classic(720, 1280, 36, 80)
         };
         write_karaoke_ass_with_layout(&sample_words(), &path, &layout).unwrap();
         let body = std::fs::read_to_string(&path).unwrap();

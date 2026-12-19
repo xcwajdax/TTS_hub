@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tower_http::cors::{Any, CorsLayer};
 
-use crate::app_settings::{PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX};
+use crate::app_settings::{
+    PROVIDER_ELEVENLABS, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_PARADEE, PROVIDER_VOICEBOX,
+};
 use crate::audio::AudioFormat;
 use crate::commands::{
     approve_generation_ids, create_folder_impl, delete_folder_impl, delete_folder_rule_impl,
@@ -375,12 +377,16 @@ async fn usage_http(State(state): State<AppArc>, Query(q): Query<UsageQuery>) ->
         let p_norm = provider.to_ascii_lowercase();
         if !matches!(
             p_norm.as_str(),
-            PROVIDER_GOOGLE | PROVIDER_VOICEBOX | PROVIDER_MINIMAX
+            PROVIDER_GOOGLE
+                | PROVIDER_VOICEBOX
+                | PROVIDER_MINIMAX
+                | PROVIDER_PARADEE
+                | PROVIDER_ELEVENLABS
         ) {
             return json_err(
                 StatusCode::BAD_REQUEST,
                 format!(
-                    "unknown provider '{provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX})"
+                    "unknown provider '{provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX}, {PROVIDER_PARADEE}, {PROVIDER_ELEVENLABS})"
                 ),
             );
         }
@@ -849,17 +855,25 @@ async fn providers_enabled(State(state): State<AppArc>) -> Response {
     let (enabled, default_provider) = match state.settings.read() {
         Ok(s) => {
             let set = s.enabled_provider_set();
-            let mut list: Vec<String> = [PROVIDER_MINIMAX, PROVIDER_VOICEBOX, PROVIDER_GOOGLE]
-                .iter()
-                .map(|s| s.to_string())
-                .filter(|p| set.contains(p))
-                .collect();
+            let mut list: Vec<String> = [
+                PROVIDER_MINIMAX,
+                PROVIDER_VOICEBOX,
+                PROVIDER_PARADEE,
+                PROVIDER_ELEVENLABS,
+                PROVIDER_GOOGLE,
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .filter(|p| set.contains(p))
+            .collect();
             if list.is_empty() {
                 // Pustka tylko w przypadku developerskim / corruption settings.json;
                 // zwróć wszystkie dozwolone, żeby MCP nie utknął.
                 list = vec![
                     PROVIDER_MINIMAX.to_string(),
                     PROVIDER_VOICEBOX.to_string(),
+                    PROVIDER_PARADEE.to_string(),
+                    PROVIDER_ELEVENLABS.to_string(),
                     PROVIDER_GOOGLE.to_string(),
                 ];
             }
@@ -895,10 +909,16 @@ fn validate_provider_for_request(state: &AppArc, req: &GenerateReq) -> Result<()
                 .to_ascii_lowercase()
         });
 
-    let allowed = [PROVIDER_GOOGLE, PROVIDER_VOICEBOX, PROVIDER_MINIMAX];
+    let allowed = [
+        PROVIDER_GOOGLE,
+        PROVIDER_VOICEBOX,
+        PROVIDER_MINIMAX,
+        PROVIDER_PARADEE,
+        PROVIDER_ELEVENLABS,
+    ];
     if !allowed.contains(&eff.as_str()) {
         return Err(format!(
-            "unknown provider '{eff}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX})"
+            "unknown provider '{eff}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX}, {PROVIDER_PARADEE}, {PROVIDER_ELEVENLABS})"
         ));
     }
     if !settings.is_provider_enabled(&eff) {

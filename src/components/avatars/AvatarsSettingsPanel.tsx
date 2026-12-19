@@ -4,6 +4,7 @@ import {
   deleteSourceAvatar,
   deleteVoiceAvatar,
   getVoiceAvatar,
+  listElevenLabsVoices,
   listMinimaxClonedVoices,
   listMinimaxPresetVoices,
   listVoiceboxProfiles,
@@ -27,6 +28,13 @@ type CropTarget =
 
 type VoiceOption = { id: string; label: string };
 
+const PARADEE_VOICES: VoiceOption[] = [
+  { id: "bf_isabella", label: "Isabella" },
+  { id: "af_heart", label: "Heart" },
+  { id: "am_puck", label: "Puck" },
+  { id: "bm_fable", label: "Fable" },
+];
+
 interface Props {
   onError: (message: string) => void;
   /** Preloaded Google voices from parent modal (optional). */
@@ -41,6 +49,10 @@ function emptyVoicePlaceholder(provider: TtsProvider): string {
       return "Brak głosów — zsynchronizuj w zakładce Ogólne";
     case "voicebox":
       return "Brak profili — uruchom Voice Box";
+    case "paradee":
+      return "Paradee oferuje cztery wbudowane głosy";
+    case "elevenlabs":
+      return "Brak głosów — skonfiguruj klucz ElevenLabs";
   }
 }
 
@@ -53,6 +65,7 @@ export default function AvatarsSettingsPanel({ onError, initialGoogleVoices }: P
   const [minimaxPresets, setMinimaxPresets] = useState<VoiceOption[]>([]);
   const [minimaxCloned, setMinimaxCloned] = useState<VoiceOption[]>([]);
   const [voiceboxProfiles, setVoiceboxProfiles] = useState<VoiceOption[]>([]);
+  const [elevenLabsVoices, setElevenLabsVoices] = useState<VoiceOption[]>([]);
   const [voiceboxLoadError, setVoiceboxLoadError] = useState<string | null>(null);
   const [loadingVoices, setLoadingVoices] = useState(false);
 
@@ -73,11 +86,12 @@ export default function AvatarsSettingsPanel({ onError, initialGoogleVoices }: P
 
   const loadVoiceLists = useCallback(async () => {
     setLoadingVoices(true);
-    const [gv, mp, mc, vb] = await Promise.allSettled([
+    const [gv, mp, mc, vb, el] = await Promise.allSettled([
       listVoices(),
       listMinimaxPresetVoices(),
       listMinimaxClonedVoices(),
       listVoiceboxProfiles(),
+      listElevenLabsVoices(),
     ]);
     setLoadingVoices(false);
 
@@ -122,6 +136,11 @@ export default function AvatarsSettingsPanel({ onError, initialGoogleVoices }: P
       setVoiceboxProfiles([]);
       setVoiceboxLoadError(String(vb.reason));
     }
+    if (el.status === "fulfilled") {
+      setElevenLabsVoices(el.value.map((v) => ({ id: v.voice_id, label: v.name?.trim() || v.voice_id })));
+    } else {
+      setElevenLabsVoices([]);
+    }
   }, [onError]);
 
   useEffect(() => {
@@ -135,8 +154,10 @@ export default function AvatarsSettingsPanel({ onError, initialGoogleVoices }: P
     if (voiceProvider === "minimax") {
       return [...minimaxPresets, ...minimaxCloned];
     }
+    if (voiceProvider === "elevenlabs") return elevenLabsVoices;
+    if (voiceProvider === "paradee") return PARADEE_VOICES;
     return voiceboxProfiles;
-  }, [voiceProvider, googleVoices, minimaxPresets, minimaxCloned, voiceboxProfiles]);
+  }, [voiceProvider, googleVoices, minimaxPresets, minimaxCloned, voiceboxProfiles, elevenLabsVoices]);
 
   useEffect(() => {
     if (voiceOptions.length === 0) {
@@ -305,6 +326,8 @@ export default function AvatarsSettingsPanel({ onError, initialGoogleVoices }: P
               <option value="google">Google</option>
               <option value="minimax">Minimax</option>
               <option value="voicebox">Voice Box</option>
+              <option value="elevenlabs">ElevenLabs</option>
+              <option value="paradee">Paradee</option>
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted">

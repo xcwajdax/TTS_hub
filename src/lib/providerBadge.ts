@@ -31,6 +31,18 @@ const BADGES: Record<TtsProvider, ProviderBadgeMeta> = {
     iconUrl: badgeVoiceboxUrl,
     className: "bg-panel/95 ring-1 ring-border/80",
   },
+  paradee: {
+    letter: "P",
+    title: "Paradee",
+    iconUrl: badgeVoiceboxUrl,
+    className: "bg-panel/95 ring-1 ring-border/80",
+  },
+  elevenlabs: {
+    letter: "E",
+    title: "ElevenLabs",
+    iconUrl: badgeGoogleUrl,
+    className: "bg-panel/95 ring-1 ring-border/80",
+  },
 };
 
 export function providerBadgeMeta(provider: string): ProviderBadgeMeta {

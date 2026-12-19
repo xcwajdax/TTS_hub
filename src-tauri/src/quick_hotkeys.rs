@@ -35,6 +35,8 @@ pub struct QuickHotkeyPreset {
     #[serde(default)]
     pub minimax_options: Option<crate::minimax::MinimaxSynthesisOptions>,
     #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
+    #[serde(default)]
     pub load_editor: bool,
     #[serde(default = "default_true")]
     pub autoplay: bool,
@@ -83,6 +85,7 @@ impl Default for QuickHotkeyPreset {
             minimax_vol: Some(1.0),
             minimax_pitch: Some(0),
             minimax_options: None,
+            elevenlabs_options: None,
             load_editor: false,
             autoplay: true,
             filter_preset_id: None,
@@ -153,7 +156,10 @@ impl QuickHotkeyPreset {
         }
         self.shortcut = migrate_legacy_shortcut(&normalize_shortcut_string(&self.shortcut));
         self.provider = self.provider.trim().to_lowercase();
-        if !matches!(self.provider.as_str(), "google" | "voicebox" | "minimax") {
+        if !matches!(
+            self.provider.as_str(),
+            "google" | "voicebox" | "minimax" | "paradee" | "elevenlabs"
+        ) {
             self.provider = default_provider();
         }
         self.model = self.model.trim().to_string();
@@ -162,7 +168,13 @@ impl QuickHotkeyPreset {
         }
         self.voice = self.voice.trim().to_string();
         if self.voice.is_empty() {
-            self.voice = default_voice();
+            self.voice = if self.provider == "elevenlabs" {
+                String::new()
+            } else if self.provider == "paradee" {
+                "bf_isabella".to_string()
+            } else {
+                default_voice()
+            };
         }
         self.style = self
             .style
@@ -180,6 +192,13 @@ impl QuickHotkeyPreset {
         }
         if let Some(pitch) = self.minimax_pitch {
             self.minimax_pitch = Some(pitch.clamp(-12, 12));
+        }
+        if self.provider == "elevenlabs" {
+            if let Some(options) = self.elevenlabs_options.as_mut() {
+                options.normalize();
+            }
+        } else {
+            self.elevenlabs_options = None;
         }
         self.filter_preset_id = trim_opt(self.filter_preset_id.take());
         self.voice_profile_id = trim_opt(self.voice_profile_id.take());
@@ -360,6 +379,9 @@ pub fn build_generate_req(
         minimax_vol,
         minimax_pitch,
         minimax_options: saved.and_then(|p| p.minimax_options.clone()),
+        elevenlabs_options: saved
+            .and_then(|p| p.elevenlabs_options.clone())
+            .or_else(|| preset.elevenlabs_options.clone()),
         voicebox_options: saved.and_then(|p| p.voicebox_options.clone()),
         original_prompt: None,
         chat_session_id: None,

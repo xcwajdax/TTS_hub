@@ -56,17 +56,17 @@ export async function promptExportGenerationMp4(
   gen: Generation,
   voiceProfiles: TtsVoiceProfile[] = [],
   templateId?: string | null,
-): Promise<boolean> {
+): Promise<string | null> {
   if (gen.status !== "done" || !gen.file_path?.trim()) {
-    return false;
+    return null;
   }
 
   const dest = await save({
     defaultPath: `${mp3ExportDefaultStem(gen, voiceProfiles)}.mp4`,
     filters: [{ name: "MP4 wideo (WhatsApp)", extensions: ["mp4"] }],
   });
-  if (!dest) return false;
+  if (!dest) return null;
 
   await exportGenerationMp4ToPath(gen.id, dest, templateId);
-  return true;
+  return dest;
 }

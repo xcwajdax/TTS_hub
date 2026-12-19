@@ -14,8 +14,8 @@ use crate::commands::{derive_title, GenerateReq};
 use crate::db::{Generation, GenerationUsage, STATUS_CANCELLED, STATUS_DONE, STATUS_FAILED};
 use crate::google::TtsRequest;
 use crate::minimax::{
-    model_from_id, resolve_minimax_options, MinimaxClient, MinimaxClonedVoice,
-    MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE,
+    model_from_id, resolve_minimax_options, MinimaxClonedVoice, MinimaxGenerateParams,
+    DEFAULT_MINIMAX_LANGUAGE,
 };
 use crate::minimax_subtitles::{
     format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration,
@@ -337,7 +337,7 @@ impl JobQueue {
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
 
-            let queue = self.clone();
+            let queue = self;
             let job_id = id.to_string();
             let app_for_phase = app.clone();
             let started_at = started;
@@ -416,26 +416,7 @@ impl JobQueue {
             if voice_id.is_empty() {
                 return Err("Minimax voice_id is required".into());
             }
-            {
-                let presets = {
-                    let settings = state.settings.read().map_err(|e| format!("{e}"))?;
-                    MinimaxClient::effective_preset_voices(
-                        &settings.minimax_synced_voices,
-                        &settings.effective_minimax_enabled_languages(),
-                    )
-                };
-                let exists = state
-                    .minimax
-                    .voice_exists_on_account(&voice_id, &presets)
-                    .await
-                    .map_err(|e| format!("{e}"))?;
-                if !exists {
-                    return Err(format!(
-                        "Głos „{voice_id}” nie istnieje w MiniMax. \
-                         Kliknij „Synchronizuj głosy z API” lub sklonuj go ponownie („Stwórz głos”)."
-                    ));
-                }
-            }
+            // get_voice omits inactive clones; synthesis must validate the voice ID.
             let model = model_from_id(&req.model).to_string();
             let (mut minimax_options, preset_vol) = {
                 let settings = state.settings.read().map_err(|e| format!("{e}"))?;
@@ -566,6 +547,95 @@ impl JobQueue {
                 &file_path,
                 written.format.ext(),
                 None,
+                Some(started.elapsed().as_millis() as i64),
+                &title,
+                Some(&usage),
+            )?;
+        } else if provider == "elevenlabs" {
+            let voice_id = req.voice.trim();
+            let model_id = req.model.trim();
+            let audio = state
+                .elevenlabs
+                .generate(
+                    voice_id,
+                    model_id,
+                    &synth_text,
+                    req.elevenlabs_options.clone(),
+                )
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            if self.take_cancel(id) {
+                self.handle_cancel(state, app, id);
+                return Ok(());
+            }
+            self.emit_phase(app, id, started, "writing", chars);
+            let temp_dir = state.paths.read().map_err(|e| format!("{e}"))?.temp.clone();
+            let written = write_downloaded_audio(&audio, AudioFormat::Wav, &temp_dir, id, fmt)
+                .map_err(|e| format!("{e}"))?;
+            let title_src = req.summary_text.as_deref().unwrap_or(&req.text);
+            let title = derive_title(title_src);
+            let file_path = written.path.to_string_lossy().to_string();
+            let usage = GenerationUsage {
+                provider: Some("elevenlabs".to_string()),
+                input_chars: Some(synth_char_count),
+                prompt_tokens: None,
+                output_tokens: None,
+                total_tokens: None,
+            };
+            finalize_generation_done(
+                state,
+                id,
+                is_ephemeral,
+                &file_path,
+                written.format.ext(),
+                None,
+                Some(started.elapsed().as_millis() as i64),
+                &title,
+                Some(&usage),
+            )?;
+        } else if provider == "paradee" {
+            let temp_dir: PathBuf = {
+                let paths = state.paths.read().map_err(|e| format!("{e}"))?;
+                paths.temp.clone()
+            };
+            let source_path = temp_dir.join(format!("{id}_paradee.wav"));
+            let bytes = crate::paradee::synthesize(
+                synth_text.clone(),
+                req.voice.clone(),
+                req.minimax_speed.unwrap_or(1.0),
+                &source_path,
+            )
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+            if self.take_cancel(id) {
+                let _ = std::fs::remove_file(&source_path);
+                self.handle_cancel(state, app, id);
+                return Ok(());
+            }
+            self.emit_phase(app, id, started, "writing", chars);
+            let written = write_downloaded_audio(&bytes, AudioFormat::Wav, &temp_dir, id, fmt)
+                .map_err(|e| format!("{e}"))?;
+            let duration_ms = hound::WavReader::new(std::io::Cursor::new(&bytes))
+                .ok()
+                .map(|wav| (wav.duration() as u64 * 1000) / wav.spec().sample_rate as u64);
+            let _ = std::fs::remove_file(&source_path);
+            let title_src = req.summary_text.as_deref().unwrap_or(&req.text);
+            let title = derive_title(title_src);
+            let file_path = written.path.to_string_lossy().to_string();
+            let usage = GenerationUsage {
+                provider: Some("paradee".to_string()),
+                input_chars: Some(synth_char_count),
+                prompt_tokens: None,
+                output_tokens: None,
+                total_tokens: None,
+            };
+            finalize_generation_done(
+                state,
+                id,
+                is_ephemeral,
+                &file_path,
+                written.format.ext(),
+                duration_ms.map(|v| v as i64),
                 Some(started.elapsed().as_millis() as i64),
                 &title,
                 Some(&usage),

@@ -13,4 +13,12 @@ export const PROVIDER_LABELS: Record<TtsProviderId, { title: string; desc: strin
     title: "MiniMax Portal",
     desc: "Chmura — WebSocket TTS, klucz API",
   },
+  paradee: {
+    title: "Paradee",
+    desc: "Lokalny silnik Python — angielskie głosy, bez klucza API",
+  },
+  elevenlabs: {
+    title: "ElevenLabs",
+    desc: "Chmura — synteza mowy, głosy i modele API",
+  },
 };

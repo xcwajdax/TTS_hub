@@ -3,6 +3,7 @@ import type { SettingsState } from "../components/Settings";
 import type { AudioFormat, GenerateRequest, TtsProvider } from "../types";
 import { defaultMinimaxSynthesisOptions } from "./minimaxOptions";
 import { defaultVoiceBoxGenerationOptions } from "./voiceboxOptions";
+import { normalizeElevenLabsSynthesisOptions } from "./elevenlabsOptions";
 
 export function cursorToSettingsState(cfg: CursorIntegration): SettingsState {
   return {
@@ -25,6 +26,7 @@ export function cursorToSettingsState(cfg: CursorIntegration): SettingsState {
       ? { ...defaultMinimaxSynthesisOptions(), ...cfg.minimax_options }
       : defaultMinimaxSynthesisOptions(),
     voiceboxOptions: defaultVoiceBoxGenerationOptions(),
+    elevenLabsOptions: normalizeElevenLabsSynthesisOptions(cfg.elevenlabs_options),
   };
 }
 
@@ -51,6 +53,7 @@ export function settingsStateToCursor(
     minimax_speed: state.provider === "minimax" ? state.minimaxSpeed : null,
     minimax_vol: state.provider === "minimax" ? state.minimaxVol : null,
     minimax_pitch: state.provider === "minimax" ? state.minimaxPitch : null,
+    elevenlabs_options: state.provider === "elevenlabs" ? state.elevenLabsOptions : null,
   };
 }
 
@@ -72,6 +75,7 @@ export function cursorToGenerateRequest(
     autoplay: cfg.autoplay,
     source,
     conversation_id: conversationId ?? null,
+    elevenlabs_options: cfg.provider === "elevenlabs" ? cfg.elevenlabs_options ?? null : null,
   };
   if (cfg.provider === "voicebox") {
     req.profile_id = cfg.profile_id ?? cfg.voice;

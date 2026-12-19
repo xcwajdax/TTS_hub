@@ -1,5 +1,4 @@
 import type { StepPlaybackSettings, TextFilterPreset } from "./textFiltersTypes";
-import type { TtsVoiceProfile } from "../appSettings";
 import { FACTORY_VOICEOVER_BRIEF_ID } from "./filterPresetCatalog";
 
 export type PlaybackPreviewMode = "karaoke-scroll" | "step-guide" | "compact-title";
@@ -19,11 +18,7 @@ export function defaultStepPlaybackSettings(): StepPlaybackSettings {
 
 export function resolvePlaybackPreviewMode(
   preset: TextFilterPreset | null | undefined,
-  profile?: TtsVoiceProfile | null,
 ): PlaybackPreviewMode {
-  if (profile?.playback_preview_override) {
-    return profile.playback_preview_override;
-  }
   if (preset?.playback_preview) {
     return preset.playback_preview;
   }

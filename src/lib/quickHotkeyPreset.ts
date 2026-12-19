@@ -8,6 +8,7 @@ import type { EditorQuickGenSlot } from "../appSettings";
 import type { TtsProvider } from "../types";
 import { defaultMinimaxSynthesisOptions } from "./minimaxOptions";
 import { defaultVoiceBoxGenerationOptions } from "./voiceboxOptions";
+import { normalizeElevenLabsSynthesisOptions } from "./elevenlabsOptions";
 
 const DEFAULT_SPEAKERS = [
   { speaker: "Mowca1", voice: "Kore" },
@@ -47,6 +48,7 @@ function presetInlineSettingsState(preset: QuickHotkeyPreset): SettingsState {
       ? { ...defaultMinimaxSynthesisOptions(), ...preset.minimax_options }
       : defaultMinimaxSynthesisOptions(),
     voiceboxOptions: defaultVoiceBoxGenerationOptions(),
+    elevenLabsOptions: normalizeElevenLabsSynthesisOptions(preset.elevenlabs_options),
   };
 }
 
@@ -77,6 +79,7 @@ export function applyVoiceProfileToPreset(
     minimax_speed: preset.minimax_speed,
     minimax_vol: preset.minimax_vol,
     minimax_pitch: preset.minimax_pitch,
+    elevenlabs_options: preset.elevenlabs_options,
     filter_preset_id: preset.filter_preset_id,
     format: preset.format,
     voice_profile_id: preset.voice_profile_id,
@@ -94,6 +97,7 @@ export function applyVoiceProfileToPreset(
     minimax_speed: next.minimax_speed,
     minimax_vol: next.minimax_vol,
     minimax_pitch: next.minimax_pitch,
+    elevenlabs_options: next.elevenlabs_options,
   };
 }
 
@@ -113,6 +117,7 @@ export function settingsStateToPreset(state: SettingsState, preset: QuickHotkeyP
     minimax_speed: state.provider === "minimax" ? state.minimaxSpeed : null,
     minimax_vol: state.provider === "minimax" ? state.minimaxVol : null,
     minimax_pitch: state.provider === "minimax" ? state.minimaxPitch : null,
+    elevenlabs_options: state.provider === "elevenlabs" ? state.elevenLabsOptions : null,
   };
 }
 

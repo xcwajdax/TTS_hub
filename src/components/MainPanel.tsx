@@ -89,6 +89,7 @@ import { useAppView } from "../context/AppViewContext";
 import EditorTabBar from "./editorTabs/EditorTabBar";
 
 import GenerateButton from "./editorTabs/GenerateButton";
+import MinimaxEmotionSelect from "./MinimaxEmotionSelect";
 
 import type { EditorTab } from "../lib/editorTabs/types";
 
@@ -109,6 +110,7 @@ interface Props {
   onError: (e: string) => void;
 
   settings: SettingsState;
+  onSettingsChange: (settings: SettingsState) => void;
 
   voiceboxProfiles: VoiceBoxProfile[];
 
@@ -131,6 +133,7 @@ export default function MainPanel({
   onError,
 
   settings,
+  onSettingsChange,
 
   voiceboxProfiles,
 
@@ -347,64 +350,6 @@ export default function MainPanel({
     [sourceText, activePreset, filterSession.builtinOverrides],
 
   );
-
-
-
-  const persistTextFilters = useCallback(
-
-    async (next: TextFiltersSettings) => {
-
-      setTextFilters(next);
-
-      if (next.active_preset_id) {
-
-        editorTabs.updateActiveTab({ filterPresetId: next.active_preset_id });
-
-      }
-
-      if (!appSettingsSnapshot) return;
-
-      try {
-
-        await setAppSettings({
-
-          ...appSettingsViewToPayload(appSettingsSnapshot),
-
-          text_filters: next,
-
-        });
-
-        const view = await getAppSettings();
-
-        setAppSettingsSnapshot(view);
-
-      } catch (e) {
-
-        onError(String(e));
-
-      }
-
-    },
-
-    [appSettingsSnapshot, editorTabs, onError],
-
-  );
-
-
-
-  const onPresetUpdate = (preset: TextFilterPreset) => {
-
-    const next: TextFiltersSettings = {
-
-      ...textFilters,
-
-      presets: textFilters.presets.map((p) => (p.id === preset.id ? preset : p)),
-
-    };
-
-    void persistTextFilters(next);
-
-  };
 
 
 
@@ -794,6 +739,8 @@ export default function MainPanel({
               }
 
             : null,
+        elevenlabs_options:
+          tts.provider === "elevenlabs" ? tts.elevenLabsOptions : null,
 
         voicebox_options:
 
@@ -1012,34 +959,18 @@ export default function MainPanel({
           <div className="shrink-0 px-4">
 
             <TextFiltersBar
-
-              settings={textFilters}
-
-              activePreset={activePreset}
-
               ttsSettings={settings}
-
               activeVoiceProfileId={activeVoiceProfileId}
-
               saveMode={appSettingsSnapshot?.save_mode ?? "manual"}
-
-                            saveFormat={appSettingsSnapshot?.save_format ?? "wav"}
-
-                            onSettingsChange={(next) => void persistTextFilters(next)}
-
-                            onPresetUpdate={onPresetUpdate}
-
-                            onOpenSettings={openSettings}
-
-                            onSaveModeToggle={() => void toggleSaveMode()}
-
-                            voiceboxModels={voiceboxModels}
-
-                            onVoiceboxModelChange={onVoiceboxModelChange}
-
-                            onSubtitleGranularityChange={(g) => { subtitleGranularityRef.current = g; }}
-
-                          />
+              saveFormat={appSettingsSnapshot?.save_format ?? "wav"}
+              onOpenSettings={openSettings}
+              onSaveModeToggle={() => void toggleSaveMode()}
+              voiceboxModels={voiceboxModels}
+              onVoiceboxModelChange={onVoiceboxModelChange}
+              onSubtitleGranularityChange={(g) => {
+                subtitleGranularityRef.current = g;
+              }}
+            />
 
           </div>
 
@@ -1082,6 +1013,25 @@ export default function MainPanel({
                   />
 
                 </label>
+
+                {settings.provider === "minimax" && (
+                  <label className="flex flex-col gap-0.5 text-[10px] text-muted">
+                    Emocja
+                    <MinimaxEmotionSelect
+                      model={settings.model}
+                      value={settings.minimaxOptions.voice.emotion}
+                      disabled={enqueuing}
+                      className="field text-xs py-1"
+                      onChange={(emotion) => onSettingsChange({
+                        ...settings,
+                        minimaxOptions: {
+                          ...settings.minimaxOptions,
+                          voice: { ...settings.minimaxOptions.voice, emotion },
+                        },
+                      })}
+                    />
+                  </label>
+                )}
 
                 <GenerateButton
 

@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::app_settings::{AppSettings, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX};
+use crate::app_settings::{
+    AppSettings, PROVIDER_ELEVENLABS, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_PARADEE,
+    PROVIDER_VOICEBOX,
+};
 use crate::avatar_physics::MouthPhysicsParams;
 use crate::commands::GenerateReq;
 use crate::google::SpeakerConfig;
@@ -10,7 +13,13 @@ use crate::minimax::{self, DEFAULT_MINIMAX_LANGUAGE};
 /// Sources that carry an explicit voice-profile binding and must not be overridden.
 const REROUTE_EXCLUDED_SOURCES: &[&str] = &["roleplay", "quick_hotkey"];
 
-const ALL_PROVIDERS: &[&str] = &[PROVIDER_GOOGLE, PROVIDER_VOICEBOX, PROVIDER_MINIMAX];
+const ALL_PROVIDERS: &[&str] = &[
+    PROVIDER_GOOGLE,
+    PROVIDER_VOICEBOX,
+    PROVIDER_MINIMAX,
+    PROVIDER_PARADEE,
+    PROVIDER_ELEVENLABS,
+];
 
 fn default_mouth_y_ratio() -> f32 {
     0.55
@@ -42,6 +51,8 @@ pub struct TtsVoiceProfile {
     pub minimax_pitch: Option<i32>,
     #[serde(default)]
     pub minimax_options: Option<crate::minimax::MinimaxSynthesisOptions>,
+    #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
     #[serde(default)]
     pub voicebox_options: Option<crate::voicebox::VoiceBoxGenerationOptions>,
     #[serde(default)]
@@ -92,6 +103,7 @@ impl Default for TtsVoiceProfile {
             minimax_vol: None,
             minimax_pitch: None,
             minimax_options: None,
+            elevenlabs_options: None,
             voicebox_options: None,
             multi_speaker: false,
             speakers: Vec::new(),
@@ -123,6 +135,7 @@ impl TtsVoiceProfile {
         if self.model.is_empty() {
             self.model = match self.provider.as_str() {
                 PROVIDER_MINIMAX => "minimax:speech-2.8-hd".to_string(),
+                PROVIDER_ELEVENLABS => "eleven_multilingual_v2".to_string(),
                 PROVIDER_VOICEBOX => "voicebox:chatterbox".to_string(),
                 _ => "gemini-2.5-flash-preview-tts".to_string(),
             };
@@ -171,6 +184,13 @@ impl TtsVoiceProfile {
             self.minimax_vol = None;
             self.minimax_pitch = None;
             self.voicebox_options = None;
+        }
+        if self.provider == PROVIDER_ELEVENLABS {
+            if let Some(options) = self.elevenlabs_options.as_mut() {
+                options.normalize();
+            }
+        } else {
+            self.elevenlabs_options = None;
         }
         if self.provider != PROVIDER_GOOGLE {
             self.multi_speaker = false;
@@ -271,6 +291,7 @@ pub fn apply_voice_profile_tts_params(req: &mut GenerateReq, profile: &TtsVoiceP
     req.minimax_vol = profile.minimax_vol;
     req.minimax_pitch = profile.minimax_pitch;
     req.minimax_options = profile.minimax_options.clone();
+    req.elevenlabs_options = profile.elevenlabs_options.clone();
     req.voicebox_options = profile.voicebox_options.clone();
     req.multi_speaker = if profile.multi_speaker && !profile.speakers.is_empty() {
         Some(
@@ -353,6 +374,8 @@ mod tests {
             minimax_options: None,
             voicebox_options: None,
             personality_enabled: None,
+            mouth_y_ratio: 0.55,
+            mouth_physics: None,
         }];
 
         let req = GenerateReq {

@@ -102,6 +102,9 @@ pub struct MinimaxClonedVoice {
     /// Mnożnik głośności klonu (0–10), stosowany do presetowego `minimax_vol` przy syntezie.
     #[serde(default)]
     pub output_vol: Option<f32>,
+    /// Fresh clones are absent from get_voice until their first synthesis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_activation_until: Option<i64>,
 }
 
 impl MinimaxClonedVoice {
@@ -461,6 +464,7 @@ impl MinimaxClient {
                 name,
                 created_at: Self::parse_created_timestamp(v.created_time.as_deref()),
                 output_vol: None,
+                pending_activation_until: None,
             });
         }
         for v in resp.voice_generation {
@@ -471,6 +475,7 @@ impl MinimaxClient {
                 name,
                 created_at: Self::parse_created_timestamp(v.created_time.as_deref()),
                 output_vol: None,
+                pending_activation_until: None,
             });
         }
         cloned.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -510,24 +515,6 @@ impl MinimaxClient {
             return Err(anyhow!("Minimax get_voice failed ({status})"));
         }
         Ok(body)
-    }
-
-    /// Preset catalog entry or cloned voice present on the MiniMax account.
-    pub async fn voice_exists_on_account(
-        &self,
-        voice_id: &str,
-        preset_voices: &[MinimaxPresetVoice],
-    ) -> Result<bool> {
-        let id = voice_id.trim();
-        if id.is_empty() {
-            return Ok(false);
-        }
-        if preset_voices.iter().any(|v| v.voice_id == id) {
-            return Ok(true);
-        }
-        let resp = self.fetch_voices("all").await?;
-        let (_, cloned) = Self::map_api_voices(resp);
-        Ok(cloned.iter().any(|v| v.voice_id == id))
     }
 
     pub async fn sync_voices_from_api(
@@ -1262,7 +1249,7 @@ impl MinimaxClient {
         }
         let part = reqwest::multipart::Part::bytes(bytes)
             .file_name(filename.to_string())
-            .mime_str("audio/mpeg")
+            .mime_str(guess_audio_mime(filename))
             .context("mime")?;
         let form = reqwest::multipart::Form::new()
             .text("purpose", purpose.to_string())
@@ -1281,6 +1268,17 @@ impl MinimaxClient {
             .context("upload request")?;
         let status = resp.status();
         let body: serde_json::Value = resp.json().await.context("upload json")?;
+        if let Some(code) = body
+            .pointer("/base_resp/status_code")
+            .and_then(|v| v.as_i64())
+        {
+            if code != 0 {
+                return Err(anyhow!(
+                    "Minimax upload error ({code}): {}",
+                    minimax_error_message(&body)
+                ));
+            }
+        }
         if !status.is_success() {
             return Err(anyhow!("Minimax upload failed ({status}): {body}"));
         }
@@ -1309,19 +1307,27 @@ impl MinimaxClient {
             "voice_id": voice_id,
             "text": preview_text,
             "model": model,
-            "need_noise_reduction": clone_options.need_noise_reduction,
-            "need_volume_normalization": clone_options.need_volume_normalization,
         });
+        if clone_options.need_noise_reduction {
+            payload["need_noise_reduction"] = serde_json::Value::Bool(true);
+        }
+        if clone_options.need_volume_normalization {
+            payload["need_volume_normalization"] = serde_json::Value::Bool(true);
+        }
         if let Some(lang) = clone_options.language.as_deref() {
             let boost = language_boost_from_hub_or_api(Some(lang));
             payload["language_boost"] = serde_json::Value::String(boost);
         }
-        if let Some(pid) = prompt_file_id {
-            let mut clone_prompt = serde_json::json!({ "prompt_audio": pid });
-            if let Some(t) = prompt_text.filter(|s| !s.trim().is_empty()) {
-                clone_prompt["prompt_text"] = serde_json::Value::String(t.to_string());
-            }
-            payload["clone_prompt"] = clone_prompt;
+        if let (Some(pid), Some(t)) = (
+            prompt_file_id,
+            prompt_text
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        ) {
+            payload["clone_prompt"] = serde_json::json!({
+                "prompt_audio": pid,
+                "prompt_text": t,
+            });
         }
 
         let resp = self
@@ -1338,6 +1344,17 @@ impl MinimaxClient {
             .context("clone request")?;
         let status = resp.status();
         let body: serde_json::Value = resp.json().await.context("clone json")?;
+        if let Some(code) = body
+            .pointer("/base_resp/status_code")
+            .and_then(|v| v.as_i64())
+        {
+            if code != 0 {
+                return Err(anyhow!(
+                    "Minimax voice_clone error ({code}): {}",
+                    minimax_error_message(&body)
+                ));
+            }
+        }
         if !status.is_success() {
             return Err(anyhow!("Minimax voice_clone failed ({status}): {body}"));
         }
@@ -1415,7 +1432,7 @@ impl MinimaxClient {
         })
     }
 
-    pub async fn delete_voice(&self, voice_id: &str) -> Result<()> {
+    pub async fn delete_voice(&self, voice_id: &str, voice_type: &str) -> Result<()> {
         if !self.is_configured() {
             return Err(anyhow!("MINIMAX_API_KEY is not set"));
         }
@@ -1427,7 +1444,10 @@ impl MinimaxClient {
                 format!("Bearer {}", self.current_api_key()),
             )
             .header("Content-Type", "application/json")
-            .json(&serde_json::json!({ "voice_id": voice_id }))
+            .json(&serde_json::json!({
+                "voice_id": voice_id,
+                "voice_type": voice_type,
+            }))
             .send()
             .await
             .context("delete voice request")?;
@@ -1479,6 +1499,22 @@ async fn recv_json(
 
 pub fn model_from_id(model: &str) -> &str {
     model.strip_prefix("minimax:").unwrap_or(model)
+}
+
+/// Wybiera Content-Type dla uploadu audio na podstawie rozszerzenia pliku.
+/// Domyślnie `audio/mpeg` dla mp3 (tak jak przykładowy kod Python MiniMax
+/// wysyłany przez `requests`). Dla wav/m4a używa ich natywnych MIME — serwer
+/// MiniMax akceptuje mp3/m4a/wav, ale hardkodowanie `audio/mpeg` dla wav
+/// powodowało odrzucanie uploadu.
+fn guess_audio_mime(filename: &str) -> &'static str {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else {
+        "audio/mpeg"
+    }
 }
 
 pub fn resolve_minimax_options(

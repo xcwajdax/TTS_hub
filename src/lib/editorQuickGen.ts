@@ -4,6 +4,7 @@ import { resolveTtsFromVoiceProfileId, voiceProfileToSettingsState } from "./voi
 import type { TtsProvider } from "../types";
 import { defaultMinimaxSynthesisOptions } from "./minimaxOptions";
 import { defaultVoiceBoxGenerationOptions } from "./voiceboxOptions";
+import { normalizeElevenLabsSynthesisOptions } from "./elevenlabsOptions";
 
 const DEFAULT_SPEAKERS = [
   { speaker: "Mowca1", voice: "Kore" },
@@ -28,6 +29,7 @@ function slotInlineSettingsState(slot: EditorQuickGenSlot): SettingsState {
       ? { ...defaultMinimaxSynthesisOptions(), ...slot.minimax_options }
       : defaultMinimaxSynthesisOptions(),
     voiceboxOptions: defaultVoiceBoxGenerationOptions(),
+    elevenLabsOptions: normalizeElevenLabsSynthesisOptions(slot.elevenlabs_options),
   };
 }
 
@@ -60,5 +62,6 @@ export function applyVoiceProfileToSlot(
     minimax_speed: tts.provider === "minimax" ? tts.minimaxSpeed : null,
     minimax_vol: tts.provider === "minimax" ? tts.minimaxVol : null,
     minimax_pitch: tts.provider === "minimax" ? tts.minimaxPitch : null,
+    elevenlabs_options: tts.provider === "elevenlabs" ? tts.elevenLabsOptions : null,
   };
 }
