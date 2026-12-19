@@ -110,6 +110,7 @@ export class StudioEngine {
   private buffers = new Map<string, AudioBuffer>();
   private startTime = 0;
   private startOffset = 0;
+  private idlePosition = 0;
   private playing = false;
 
   constructor() {
@@ -163,13 +164,25 @@ export class StudioEngine {
     this.scheduled = [];
   }
 
-  async play(timeline: RoleplayTimeline, fromSec = 0) {
+  /** Pozycja, od której wystartuje kolejne play() (gdy transport nie gra). */
+  setIdlePosition(sec: number) {
+    this.idlePosition = Math.max(0, sec);
+    this.startOffset = this.idlePosition;
+  }
+
+  getIdlePosition(): number {
+    return this.idlePosition;
+  }
+
+  async play(timeline: RoleplayTimeline, fromSecArg?: number) {
+    const fromSec = fromSecArg ?? this.idlePosition;
     await this.ctx.resume();
     this.stop();
     this.rebuildGraph(timeline);
     this.playing = true;
     this.startTime = this.ctx.currentTime;
     this.startOffset = fromSec;
+    this.idlePosition = fromSec;
 
     const solo = timeline.tracks.some((t) => t.solo);
     for (const clip of timeline.clips) {

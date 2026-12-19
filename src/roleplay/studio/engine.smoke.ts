@@ -85,4 +85,22 @@ if (buf.length < 1.5 * 44100 - 100) {
   console.error("FAIL: buffer too short");
   process.exit(1);
 }
+
+// setIdlePosition + play() without argument should start from idlePosition
+engine.setIdlePosition(0.5);
+if (engine.getIdlePosition() !== 0.5) {
+  console.error("FAIL: getIdlePosition should return 0.5");
+  process.exit(1);
+}
+await engine.play(tl);
+if (engine.getIdlePosition() !== 0.5) {
+  console.error("FAIL: play() with no arg should preserve idlePosition");
+  process.exit(1);
+}
+if (engine.getPositionSec() < 0.5) {
+  console.error("FAIL: startOffset should reflect idlePosition");
+  process.exit(1);
+}
+console.log("setIdlePosition + play() OK");
+
 console.log("engine smoke OK");

@@ -1212,6 +1212,13 @@ export async function roleplayRegenerateSegment(
   return invoke("roleplay_regenerate_segment", { projectId, segmentId });
 }
 
+export async function roleplayDeleteClip(
+  projectId: string,
+  clipId: string,
+): Promise<RoleplayProject> {
+  return invoke("roleplay_delete_clip", { projectId, clipId });
+}
+
 export async function roleplayImportAudio(projectId: string, sourcePath: string): Promise<string> {
   return invoke("roleplay_import_audio", { projectId, sourcePath });
 }

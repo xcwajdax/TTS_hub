@@ -75,9 +75,12 @@ export interface TrackEffect {
   params: Record<string, number>;
 }
 
+export type TrackKind = "voice" | "import";
+
 export interface TimelineTrack {
   id: string;
   name: string;
+  kind?: TrackKind;
   voiceProfileId?: string;
   gainDb: number;
   muted: boolean;
@@ -167,6 +170,7 @@ export function normalizeTimeline(raw: unknown): RoleplayTimeline {
   const tracks = (o.tracks as Record<string, unknown>[]).map((t) => ({
     id: String(t.id ?? ""),
     name: String(t.name ?? "Ścieżka"),
+    kind: (t.kind === "import" ? "import" : "voice") as TrackKind,
     voiceProfileId:
       (t.voiceProfileId as string | undefined) ?? (t.voice_profile_id as string | undefined),
     gainDb: Number(t.gainDb ?? t.gain_db ?? 0),
@@ -218,6 +222,7 @@ export function timelineToJson(timeline: RoleplayTimeline): string {
     tracks: timeline.tracks.map((t) => ({
       id: t.id,
       name: t.name,
+      kind: t.kind ?? "voice",
       voice_profile_id: t.voiceProfileId ?? null,
       gain_db: t.gainDb,
       muted: t.muted,

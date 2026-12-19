@@ -279,6 +279,7 @@ fn run_full() {
             roleplay::commands::roleplay_cancel_queue,
             roleplay::commands::roleplay_get_queue_progress,
             roleplay::commands::roleplay_regenerate_segment,
+            roleplay::commands::roleplay_delete_clip,
             roleplay::commands::roleplay_import_audio,
             roleplay::commands::roleplay_write_mix_wav,
             roleplay::commands::roleplay_export_mix,
