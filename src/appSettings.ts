@@ -1,6 +1,7 @@
 import type { AudioFormat } from "./types";
 import type { MinimaxProviderSettings, MinimaxSynthesisOptions } from "./lib/minimaxOptions";
 import type { VoiceBoxGenerationOptions } from "./lib/voiceboxOptions";
+import type { ElevenLabsSynthesisOptions } from "./lib/elevenlabsOptions";
 import type { TextFiltersSettings } from "./lib/textFiltersTypes";
 import {
   DEFAULT_TIMELINE_VIEW,
@@ -29,10 +30,10 @@ export type SaveMode = "manual" | "auto";
 
 export type PrivacyMode = "normal" | "private" | "incognito";
 
-export type TtsProviderId = "google" | "voicebox" | "minimax";
+export type TtsProviderId = "google" | "voicebox" | "minimax" | "paradee" | "elevenlabs";
 export type VoiceboxServerMode = "external" | "bundled" | "disabled";
 
-export const ALL_TTS_PROVIDERS: TtsProviderId[] = ["google", "voicebox", "minimax"];
+export const ALL_TTS_PROVIDERS: TtsProviderId[] = ["google", "voicebox", "minimax", "paradee", "elevenlabs"];
 
 export interface ApiProfile {
   id: string;
@@ -56,6 +57,7 @@ export interface CursorIntegration {
   minimax_vol: number | null;
   minimax_pitch: number | null;
   minimax_options?: MinimaxSynthesisOptions | null;
+  elevenlabs_options?: ElevenLabsSynthesisOptions | null;
   use_summary_markers: boolean;
   dnd_until_ts: number | null;
   last_install_ts: number | null;
@@ -77,6 +79,7 @@ export function defaultCursorIntegration(): CursorIntegration {
     minimax_speed: 1,
     minimax_vol: 1,
     minimax_pitch: 0,
+    elevenlabs_options: null,
     use_summary_markers: true,
     dnd_until_ts: null,
     last_install_ts: null,
@@ -119,6 +122,7 @@ export interface TtsVoiceProfile {
   minimax_vol: number | null;
   minimax_pitch: number | null;
   minimax_options?: MinimaxSynthesisOptions | null;
+  elevenlabs_options?: ElevenLabsSynthesisOptions | null;
   voicebox_options?: VoiceBoxGenerationOptions | null;
   multi_speaker: boolean;
   speakers: VoiceProfileSpeaker[];
@@ -128,6 +132,9 @@ export interface TtsVoiceProfile {
   /** Skrót szybkiej generacji (synchronizowany z quick_hotkeys). */
   shortcut?: string | null;
   shortcut_enabled?: boolean;
+  /** Animowany awatar — pionowa pozycja linii ust (0.1–0.9). */
+  mouth_y_ratio?: number;
+  mouth_physics?: import("./types/videoTemplate").CoverMouthPhysics | null;
 }
 
 export interface QuickHotkeyPreset {
@@ -146,6 +153,7 @@ export interface QuickHotkeyPreset {
   minimax_vol: number | null;
   minimax_pitch: number | null;
   minimax_options?: MinimaxSynthesisOptions | null;
+  elevenlabs_options?: ElevenLabsSynthesisOptions | null;
   load_editor: boolean;
   autoplay: boolean;
   filter_preset_id: string | null;
@@ -175,6 +183,7 @@ export function defaultQuickHotkeyPreset(name = "Szybki TTS"): QuickHotkeyPreset
     minimax_speed: 1,
     minimax_vol: 1,
     minimax_pitch: 0,
+    elevenlabs_options: null,
     load_editor: false,
     autoplay: true,
     filter_preset_id: null,
@@ -204,6 +213,7 @@ export interface EditorQuickGenSlot {
   minimax_vol: number | null;
   minimax_pitch: number | null;
   minimax_options?: MinimaxSynthesisOptions | null;
+  elevenlabs_options?: ElevenLabsSynthesisOptions | null;
   filter_preset_id: string | null;
   format: string | null;
   voice_profile_id?: string | null;
@@ -268,6 +278,7 @@ export function appSettingsViewToPayload(view: AppSettingsView): AppSettings {
     voicebox_base_url: view.voicebox_base_url ?? null,
     voicebox_server_mode: view.voicebox_server_mode ?? "external",
     minimax_api_key: view.minimax_api_key ?? null,
+    elevenlabs_api_key: view.elevenlabs_api_key ?? null,
     minimax_provider_settings: view.minimax_provider_settings,
     temp_history_max: view.temp_history_max ?? DEFAULT_TEMP_HISTORY_MAX,
     quick_history_page_size: view.quick_history_page_size ?? DEFAULT_QUICK_HISTORY_PAGE_SIZE,
@@ -312,6 +323,7 @@ export interface AppSettings {
   /** external (default) | bundled (TTS Hub spawns fork) | disabled */
   voicebox_server_mode?: VoiceboxServerMode;
   minimax_api_key?: string | null;
+  elevenlabs_api_key?: string | null;
   minimax_provider_settings?: MinimaxProviderSettings;
   /** Max temp history from prior app sessions; current session always kept in full. */
   temp_history_max?: number;
@@ -408,6 +420,8 @@ export interface AppSettingsView extends AppSettings {
   effective_voicebox_url: string;
   env_voicebox_url: string;
   effective_minimax_configured: boolean;
+  env_elevenlabs_api_key_available: boolean;
+  effective_elevenlabs_configured: boolean;
 }
 
 export function isProviderEnabled(

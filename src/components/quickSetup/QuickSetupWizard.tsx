@@ -37,6 +37,7 @@ export default function QuickSetupWizard({
   const [voiceboxUrl, setVoiceboxUrl] = useState("http://127.0.0.1:17493");
   const [voiceboxServerMode, setVoiceboxServerMode] = useState<VoiceboxServerMode>("bundled");
   const [minimaxKey, setMinimaxKey] = useState("");
+  const [elevenLabsKey, setElevenLabsKey] = useState("");
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -50,6 +51,7 @@ export default function QuickSetupWizard({
       );
       setVoiceboxServerMode(v.voicebox_server_mode ?? "bundled");
       setMinimaxKey(v.minimax_api_key ?? "");
+      setElevenLabsKey(v.elevenlabs_api_key ?? "");
       const activeProfile = v.api_profiles.find((p) => p.id === v.active_api_id);
       if (activeProfile) {
         setGoogleKey(activeProfile.api_key);
@@ -92,6 +94,9 @@ export default function QuickSetupWizard({
       minimax_api_key: selected.includes("minimax")
         ? minimaxKey.trim() || null
         : view.minimax_api_key ?? null,
+      elevenlabs_api_key: selected.includes("elevenlabs")
+        ? elevenLabsKey.trim() || null
+        : view.elevenlabs_api_key ?? null,
     };
 
     if (selected.includes("google") && googleKey.trim()) {
@@ -170,7 +175,11 @@ export default function QuickSetupWizard({
         ? "Google Gemini"
         : currentStep === "voicebox"
           ? "Voice Box"
-          : "MiniMax Portal";
+        : currentStep === "minimax"
+          ? "MiniMax Portal"
+          : currentStep === "elevenlabs"
+            ? "ElevenLabs"
+          : "Paradee (lokalny)";
 
   const shellClass =
     mode === "window"
@@ -227,6 +236,21 @@ export default function QuickSetupWizard({
               envKeyAvailable={view.env_minimax_api_key_available}
               onApiKeyChange={setMinimaxKey}
             />
+          )}
+          {currentStep === "elevenlabs" && (
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Klucz API ElevenLabs
+              <input className="field font-mono text-sm" type="password" autoComplete="off" value={elevenLabsKey} onChange={(e) => setElevenLabsKey(e.target.value)} placeholder={view.env_elevenlabs_api_key_available ? "Puste = ELEVENLABS_API_KEY" : "Klucz z elevenlabs.io"} />
+              {view.env_elevenlabs_api_key_available ? <span className="text-green-400/90">Wykryto klucz w studios.env.</span> : <span>Klucz można też ustawić jako ELEVENLABS_API_KEY w studios.env.</span>}
+            </label>
+          )}
+          {currentStep === "paradee" && (
+            <div className="rounded border border-border bg-panel p-3 text-sm text-muted">
+              Paradee działa lokalnie przez Pythona. Wymaga zainstalowanego pakietu
+              <code className="mx-1">paradee</code>. Aplikacja wyszukuje w PATH interpreter, który
+              poprawnie ładuje Paradee; można go wskazać
+              zmienną środowiskową <code className="mx-1">TTSHUB_PYTHON</code>.
+            </div>
           )}
         </div>
 

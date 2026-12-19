@@ -1,15 +1,20 @@
 use anyhow::{Context, Result};
 use chrono::Local;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "fast-work")]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(feature = "fast-work")]
 pub const CONFIG_FILE: &str = "fast-work.json";
 
+#[cfg(feature = "fast-work")]
 pub struct PortablePaths {
     pub exe_dir: PathBuf,
     pub config_file: PathBuf,
     pub output_root: PathBuf,
 }
 
+#[cfg(feature = "fast-work")]
 impl PortablePaths {
     pub fn initialize() -> Result<Self> {
         let exe_dir = exe_dir()?;

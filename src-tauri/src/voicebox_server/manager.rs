@@ -42,7 +42,10 @@ pub fn dev_venv_ready() -> bool {
 fn dev_python_executable(backend_root: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        let py = backend_root.join(".venv").join("Scripts").join("python.exe");
+        let py = backend_root
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe");
         if py.is_file() {
             return Some(py);
         }
@@ -102,16 +105,16 @@ fn spawn_dev_python(
         .env("PYTHONUNBUFFERED", "1");
     scrub_stale_ssl_env(&mut cmd);
     cmd.args([
-            "-m",
-            "backend.main",
-            "--host",
-            host,
-            "--port",
-            &port.to_string(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        "-m",
+        "backend.main",
+        "--host",
+        host,
+        "--port",
+        &port.to_string(),
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
         .with_context(|| format!("spawn Voicebox dev server via {}", python.display()))?;
@@ -271,8 +274,7 @@ pub async fn ensure_running(
                     status.mode = mode.as_str().to_string();
                     status.reachable = true;
                     status.bundled_spawn_ready = true;
-                    status.message =
-                        Some("Started bundled voicebox-server sidecar.".to_string());
+                    status.message = Some("Started bundled voicebox-server sidecar.".to_string());
                     return status;
                 }
                 status.message = Some(

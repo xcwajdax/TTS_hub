@@ -53,25 +53,23 @@ pub fn compute_usage(db: &crate::db::Db, provider: &str, now: i64) -> Result<Pro
     }
     let cutoff_24h = now - 86_400;
 
-    let (total_chars, total_tokens, total_gens): (i64, i64, i64) = c
-        .query_row(
-            "SELECT COALESCE(SUM(char_count), 0),
+    let (total_chars, total_tokens, total_gens): (i64, i64, i64) = c.query_row(
+        "SELECT COALESCE(SUM(char_count), 0),
                     COALESCE(SUM(estimated_tokens), 0),
                     COUNT(*)
              FROM generations
              WHERE provider = ?1",
-            params![p],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
+        params![p],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
 
-    let (h24_chars, h24_gens): (i64, i64) = c
-        .query_row(
-            "SELECT COALESCE(SUM(char_count), 0), COUNT(*)
+    let (h24_chars, h24_gens): (i64, i64) = c.query_row(
+        "SELECT COALESCE(SUM(char_count), 0), COUNT(*)
              FROM generations
              WHERE provider = ?1 AND created_at >= ?2",
-            params![p, cutoff_24h * 1000],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        params![p, cutoff_24h * 1000],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
 
     Ok(ProviderUsage {
         provider: p,

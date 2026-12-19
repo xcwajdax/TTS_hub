@@ -108,13 +108,6 @@ export default function PlaybackToastPanel({ model, frame, onHide, onClose }: Pr
     <ToastWindowPanel
       compact
       title="Odtwarzanie"
-      headerRight={
-        model.filterPresetName ? (
-          <span className="text-[9px] text-muted truncate max-w-[8rem]" title={model.filterPresetName}>
-            {model.filterPresetName}
-          </span>
-        ) : null
-      }
     >
       <div className="flex gap-2 min-w-0 items-center">
         <PlaybackToastIdentity

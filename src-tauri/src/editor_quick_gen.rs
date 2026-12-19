@@ -25,6 +25,8 @@ pub struct EditorQuickGenSlot {
     #[serde(default)]
     pub minimax_pitch: Option<i32>,
     #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
+    #[serde(default)]
     pub filter_preset_id: Option<String>,
     #[serde(default)]
     pub format: Option<String>,
@@ -63,6 +65,7 @@ impl Default for EditorQuickGenSlot {
             minimax_speed: Some(1.0),
             minimax_vol: Some(1.0),
             minimax_pitch: Some(0),
+            elevenlabs_options: None,
             filter_preset_id: None,
             format: None,
             voice_profile_id: None,
@@ -129,6 +132,13 @@ impl EditorQuickGenSlot {
             if id.is_empty() {
                 self.voice_profile_id = None;
             }
+        }
+        if self.provider == "elevenlabs" {
+            if let Some(options) = self.elevenlabs_options.as_mut() {
+                options.normalize();
+            }
+        } else {
+            self.elevenlabs_options = None;
         }
     }
 }

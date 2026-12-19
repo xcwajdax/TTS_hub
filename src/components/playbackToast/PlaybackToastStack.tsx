@@ -55,7 +55,6 @@ function PinnedCard({
       {expanded && (
         <div className="px-2 pb-2 text-[10px] text-muted border-t border-border/30 pt-1">
           <p className="truncate">{formatModelLabel(gen.model)} · {gen.format.toUpperCase()}</p>
-          {model.filterPresetName && <p className="truncate">Filtr: {model.filterPresetName}</p>}
         </div>
       )}
     </div>

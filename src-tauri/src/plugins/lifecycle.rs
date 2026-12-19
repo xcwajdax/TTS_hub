@@ -35,9 +35,7 @@ pub fn uninstall_plugin_impl(state: &AppArc, id: &str) -> Result<Vec<PluginInfo>
     if id == SOUNDBOARD_PLUGIN_ID {
         let mut sb = state.soundboard.write().map_err(|e| format!("{e}"))?;
         sb.enabled = false;
-        state
-            .persist_soundboard(&sb)
-            .map_err(|e| format!("{e}"))?;
+        state.persist_soundboard(&sb).map_err(|e| format!("{e}"))?;
     }
     state
         .persist_plugins_state(&ps)
@@ -62,9 +60,7 @@ pub fn set_plugin_enabled_impl(
         let mut sb = state.soundboard.write().map_err(|e| format!("{e}"))?;
         sb.enabled = enabled;
         sb.normalize();
-        state
-            .persist_soundboard(&sb)
-            .map_err(|e| format!("{e}"))?;
+        state.persist_soundboard(&sb).map_err(|e| format!("{e}"))?;
     }
     state
         .persist_plugins_state(&ps)

@@ -6,7 +6,6 @@ export const SETTINGS_TAB_IDS = [
   "voice_profiles",
   "audio_output",
   "usage",
-  "filters",
   "video",
   "quick_hotkeys",
   "cursor",
@@ -75,13 +74,6 @@ export const SETTINGS_TABS: SettingsTabMeta[] = [
     label: "Zużycie",
     icon: "archive",
     description: "Tokeny i statystyki generacji (bieżąca sesja + łącznie)",
-    group: "tts",
-  },
-  {
-    id: "filters",
-    label: "Filtry tekstu",
-    icon: "clip-insert",
-    description: "Presety filtrów, wbudowane reguły, własne reguły",
     group: "tts",
   },
   {

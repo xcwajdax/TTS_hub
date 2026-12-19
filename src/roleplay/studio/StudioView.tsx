@@ -11,6 +11,7 @@ import {
 } from "../../api/tauri";
 import {
   roleplayCancelQueue,
+  roleplayDeleteClip,
   roleplayExportMix,
   roleplayExportMp4,
   roleplayGetQueueProgress,
@@ -27,9 +28,11 @@ import {
   ROLEPLAY_MUTE_PREVIEW_CHANGED,
   setRoleplayMutePreview,
 } from "../../lib/roleplayMutePreview";
+import { isTyping } from "../../lib/isTyping";
 import type { RoleplayProject, RoleplayTimeline, TimelineClip } from "../types";
 import {
   labelTracks,
+  makePauseClip,
   parsePalette,
   parseTimeline,
   profileColorMap,
@@ -38,9 +41,11 @@ import {
 } from "../types";
 import ClipBlock from "./ClipBlock";
 import EffectsPanel from "./EffectsPanel";
+import PauseButtons from "./PauseButtons";
 import TrackHeader from "./TrackHeader";
 import TimeRuler, { TimelineGridLines } from "./TimeRuler";
 import RoleplayZoomSlider from "./RoleplayZoomSlider";
+import StudioIcon from "./StudioIcon";
 import { StudioEngine, audioBufferToWav, clipBufferKey } from "./engine";
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -123,6 +128,30 @@ export default function StudioView({
     [project.timeline_json, profiles],
   );
 
+  const segmentInfoMap = useMemo(() => {
+    const m = new Map<string, { text: string; voiceName?: string }>();
+    for (const s of project.segments) {
+      const profile = profiles.find((p) => p.id === s.voice_profile_id);
+      m.set(s.id, { text: s.text, voiceName: profile?.name });
+    }
+    return m;
+  }, [project.segments, profiles]);
+
+  const tooltipForClip = useCallback(
+    (clip: TimelineClip): { text: string; voiceName?: string } | null => {
+      if (clip.kind === "pause") {
+        return { text: `Pauza ${clip.durationSec.toFixed(1)}s` };
+      }
+      if (clip.segmentId) {
+        const info = segmentInfoMap.get(clip.segmentId);
+        if (info) return info;
+        return { text: "[segment usunięty]" };
+      }
+      return null;
+    },
+    [segmentInfoMap],
+  );
+
   const [timeline, setTimeline] = useState<RoleplayTimeline>(initialTimeline);
   const [pxPerSec, setPxPerSec] = useState(80);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -151,6 +180,11 @@ export default function StudioView({
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const rulerScrollRef = useRef<HTMLDivElement>(null);
   const appSettingsRef = useRef<AppSettings | null>(null);
+  const selectedClipIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedClipIdRef.current = selectedClipId;
+  }, [selectedClipId]);
 
   const syncScroll = (source: "ruler" | "timeline") => {
     const ruler = rulerScrollRef.current;
@@ -370,6 +404,52 @@ export default function StudioView({
     return () => clearInterval(t);
   }, [project.id]);
 
+  useEffect(() => {
+    let spaceDown = false;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      if (isTyping(e.target)) return;
+      e.preventDefault();
+      spaceDown = true;
+      document.body.style.cursor = "grab";
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      spaceDown = false;
+      document.body.style.cursor = "";
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (!spaceDown) return;
+      if (e.button !== 0) return;
+      const el = timelineScrollRef.current;
+      if (!el) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startScroll = el.scrollLeft;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = "grabbing";
+      const onMove = (ev: MouseEvent) => {
+        el.scrollLeft = startScroll - (ev.clientX - startX);
+        if (rulerScrollRef.current) rulerScrollRef.current.scrollLeft = el.scrollLeft;
+      };
+      const up = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", up);
+        document.body.style.cursor = spaceDown ? "grab" : prevCursor;
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", up);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("mousedown", onMouseDown);
+      document.body.style.cursor = "";
+    };
+  }, []);
   const timelineEnd = engine.getTimelineEnd(timeline);
   const timelineWidth = Math.max(800, (timelineEnd + 4) * pxPerSec);
 
@@ -443,6 +523,24 @@ export default function StudioView({
     });
   };
 
+  const handleInsertPause = useCallback(
+    (pauseDur: number) => {
+      if (pauseDur <= 0) return;
+      if (timeline.tracks.length === 0) {
+        onError("Brak ścieżek — nie można wstawić pauzy.");
+        return;
+      }
+      const trackId = selectedTrackId ?? timeline.tracks[0].id;
+      const pause = makePauseClip(trackId, cursorSec, pauseDur);
+      const newClips = timeline.clips
+        .map((c) => (c.startSec >= cursorSec ? { ...c, startSec: c.startSec + pauseDur } : c))
+        .concat(pause)
+        .sort((a, b) => a.startSec - b.startSec || a.trackId.localeCompare(b.trackId));
+      void persistTimeline({ ...timeline, clips: newClips });
+    },
+    [cursorSec, selectedTrackId, timeline, persistTimeline, onError],
+  );
+
   const handleMuteToggle = async (checked: boolean) => {
     setMutePreview(checked);
     setRoleplayMutePreview(checked);
@@ -490,6 +588,116 @@ export default function StudioView({
     setPlaying(false);
   };
 
+  const handleRegenerateSelected = useCallback(() => {
+    if (!selectedClipId) return;
+    const clip = timeline.clips.find((c) => c.id === selectedClipId);
+    if (!clip?.segmentId) return;
+    void roleplayRegenerateSegment(project.id, clip.segmentId).catch(onError);
+  }, [selectedClipId, timeline.clips, project.id, onError]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!selectedClipId) return;
+    const clip = timeline.clips.find((c) => c.id === selectedClipId);
+    if (!clip) return;
+    void (async () => {
+      try {
+        const updated = await roleplayDeleteClip(project.id, clip.id);
+        onProjectChange(updated);
+        setSelectedClipId(null);
+        onToast?.("Klip usunięty.");
+      } catch (e) {
+        onError(String(e));
+      }
+    })();
+  }, [selectedClipId, timeline.clips, project.id, onProjectChange, onToast, onError]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target)) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedClipIdRef.current) {
+          e.preventDefault();
+          handleDeleteSelected();
+        }
+        return;
+      }
+      if (e.key === "r" || e.key === "R") {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (selectedClipIdRef.current) {
+          e.preventDefault();
+          handleRegenerateSelected();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleDeleteSelected, handleRegenerateSelected]);
+
+  const handleSeek = useCallback(
+    (sec: number) => {
+      const end = engine.getTimelineEnd(timeline);
+      const clamped = Math.max(0, Math.min(end, sec));
+      setCursorSec(clamped);
+      engine.setIdlePosition(clamped);
+      if (playingRef.current && engineRef.current) {
+        void engine.seek(timeline, clamped).then(() => {
+          playingRef.current = true;
+          setPlaying(true);
+        });
+      }
+    },
+    [engine, timeline],
+  );
+
+  const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const el = timelineScrollRef.current;
+      if (!el) return;
+      el.scrollLeft += e.deltaY;
+      if (rulerScrollRef.current) rulerScrollRef.current.scrollLeft = el.scrollLeft;
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const oldPx = pxPerSec;
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const newPx = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, oldPx * factor));
+    if (newPx === oldPx) return;
+    const rect = el.getBoundingClientRect();
+    const cursorX = e.clientX - rect.left + el.scrollLeft;
+    const tAtCursor = cursorX / oldPx;
+    setPxPerSec(newPx);
+    requestAnimationFrame(() => {
+      const el2 = timelineScrollRef.current;
+      if (el2) {
+        el2.scrollLeft = tAtCursor * newPx - (e.clientX - rect.left);
+        if (rulerScrollRef.current) rulerScrollRef.current.scrollLeft = el2.scrollLeft;
+      }
+    });
+  };
+
+  const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const startX = e.clientX;
+    const startScroll = el.scrollLeft;
+    const onMove = (ev: MouseEvent) => {
+      el.scrollLeft = startScroll - (ev.clientX - startX);
+      if (rulerScrollRef.current) rulerScrollRef.current.scrollLeft = el.scrollLeft;
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", up);
+  };
+
   const handleImport = async () => {
     const picked = await open({
       multiple: false,
@@ -503,20 +711,21 @@ export default function StudioView({
       const ab = await res.arrayBuffer();
       const decoded = await engine.ctx.decodeAudioData(ab.slice(0));
       const durationSec = Math.max(0.1, decoded.duration);
-      const trackId = timeline.tracks[0]?.id ?? "track-import";
-      const nextTracks =
-        timeline.tracks.length > 0
-          ? timeline.tracks
-          : [
-              {
-                id: trackId,
-                name: "Import",
-                gainDb: 0,
-                muted: false,
-                solo: false,
-                effects: [],
-              },
-            ];
+      let importTrack = timeline.tracks.find((t) => t.kind === "import");
+      let nextTracks = timeline.tracks;
+      if (!importTrack) {
+        importTrack = {
+          id: `track-import-${crypto.randomUUID().slice(0, 8)}`,
+          name: "Import",
+          kind: "import",
+          gainDb: 0,
+          muted: false,
+          solo: false,
+          effects: [],
+        };
+        nextTracks = [...timeline.tracks, importTrack];
+      }
+      const trackId = importTrack.id;
       const startSec = timelineEnd;
       const clip: TimelineClip = {
         id: crypto.randomUUID(),
@@ -529,6 +738,7 @@ export default function StudioView({
         fadeInSec: 0,
         fadeOutSec: 0.02,
         gainEnvelope: [],
+        kind: "clip",
       };
       engine.setBuffer(clipBufferKey(clip), decoded);
       bufferRef.current.set(clipBufferKey(clip), decoded);
@@ -536,6 +746,7 @@ export default function StudioView({
       peaksRef.current.set(clip.id, computePeaks(decoded, 0, durationSec));
       setPeaksVersion((v) => v + 1);
       void persistTimeline({ tracks: nextTracks, clips: [...timeline.clips, clip] });
+      setSelectedTrackId(trackId);
     } catch (e) {
       onError(String(e));
     }
@@ -640,11 +851,22 @@ export default function StudioView({
             ← Podsumowanie
           </button>
         ) : null}
-        <button type="button" className="btn text-xs" onClick={() => void handlePlay()} disabled={playing}>
-          Odtwórz
+        <button
+          type="button"
+          className="btn text-xs flex items-center gap-1"
+          onClick={() => void handlePlay()}
+          disabled={playing}
+          title={playing ? "Trwa odtwarzanie" : "Odtwórz (od pozycji kursora)"}
+        >
+          <StudioIcon name="play" /> Odtwórz
         </button>
-        <button type="button" className="btn text-xs" onClick={handleStop}>
-          Stop
+        <button
+          type="button"
+          className="btn text-xs flex items-center gap-1"
+          onClick={handleStop}
+          title="Zatrzymaj odtwarzanie"
+        >
+          <StudioIcon name="stop" /> Stop
         </button>
         <button type="button" className="btn text-xs" onClick={() => void roleplayPauseQueue(project.id)}>
           Pauza kolejki
@@ -655,21 +877,31 @@ export default function StudioView({
         <button type="button" className="btn text-xs" onClick={() => void roleplayCancelQueue(project.id)}>
           Anuluj
         </button>
-        <button type="button" className="btn text-xs" onClick={() => void handleImport()}>
-          Import audio
-        </button>
         <button
           type="button"
-          className="btn btn-primary text-xs"
+          className="btn text-xs flex items-center gap-1"
+          onClick={() => void handleImport()}
+          title="Importuj audio na osobną ścieżkę"
+        >
+          <StudioIcon name="import" /> Import
+        </button>
+        <PauseButtons
+          onInsert={(s) => handleInsertPause(s)}
+          disabled={timeline.tracks.length === 0}
+          cursorSec={cursorSec}
+        />
+        <button
+          type="button"
+          className="btn btn-primary text-xs flex items-center gap-1"
           onClick={() => void handleExport()}
           disabled={exporting || exportingMp4 || timeline.clips.length === 0 || !buffersReady}
-          title={!buffersReady ? "Ładowanie audio klipów…" : undefined}
+          title={!buffersReady ? "Ładowanie audio klipów…" : "Eksport miksu do MP3/WAV"}
         >
-          {exporting ? "Eksport…" : "Eksport miksu"}
+          <StudioIcon name="export" /> {exporting ? "Eksport…" : "Eksport"}
         </button>
         <button
           type="button"
-          className="btn text-xs"
+          className="btn text-xs flex items-center gap-1"
           onClick={() => void handleExportMp4()}
           disabled={exporting || exportingMp4 || timeline.clips.length === 0 || !buffersReady}
           title={
@@ -678,7 +910,7 @@ export default function StudioView({
               : "Multi-głosowe MP4 ze ścieżką karaoke (nazwy głosów + dialog)"
           }
         >
-          {exportingMp4 ? "MP4…" : "Eksport MP4"}
+          <StudioIcon name="export" /> {exportingMp4 ? "MP4…" : "Eksport MP4"}
         </button>
         <label
           className="text-xs text-muted flex items-center gap-1.5"
@@ -742,16 +974,27 @@ export default function StudioView({
             onScroll={() => syncScroll("ruler")}
           >
             <TimeRuler
-              pxPerSec={pxPerSec}
-              durationSec={timelineEnd + 2}
-              cursorSec={cursorSec}
-              width={timelineWidth}
-            />
+                          pxPerSec={pxPerSec}
+                          durationSec={timelineEnd + 2}
+                          cursorSec={cursorSec}
+                          width={timelineWidth}
+                          onSeek={handleSeek}
+                        />
           </div>
           <div
             ref={timelineScrollRef}
             className="flex-1 min-h-0 overflow-auto"
             onScroll={() => syncScroll("timeline")}
+            onWheel={handleTimelineWheel}
+            onMouseDown={handleTimelineMouseDown}
+            onClick={(e) => {
+              if (e.target !== e.currentTarget) return;
+              const el = timelineScrollRef.current;
+              if (!el) return;
+              const rect = el.getBoundingClientRect();
+              const sec = (e.clientX - rect.left + el.scrollLeft) / pxPerSec;
+              handleSeek(sec);
+            }}
           >
             <div
               className="relative"
@@ -774,6 +1017,7 @@ export default function StudioView({
                     .map((clip) => {
                       const shown = displayClip(clip);
                       const trackClr = trackColor(track, colorMap);
+                      const tooltip = tooltipForClip(clip);
                       return (
                         <ClipBlock
                           key={clip.id}
@@ -783,6 +1027,8 @@ export default function StudioView({
                           trackHeight={LANE_H}
                           selected={selectedClipId === clip.id}
                           peaks={peaksRef.current.get(clip.id) ?? null}
+                          tooltipText={tooltip?.text}
+                          tooltipVoiceName={tooltip?.voiceName}
                           onSelect={() => {
                             setSelectedClipId(clip.id);
                             setSelectedTrackId(track.id);
@@ -896,14 +1142,21 @@ export default function StudioView({
             {selectedClip.segmentId && (
               <button
                 type="button"
-                className="btn text-xs"
-                onClick={() =>
-                  void roleplayRegenerateSegment(project.id, selectedClip.segmentId!).catch(onError)
-                }
+                className="btn text-xs flex items-center gap-1"
+                onClick={handleRegenerateSelected}
+                title={`Wygeneruj ponownie (R) — segment ${selectedClip.segmentId.slice(0, 8)}`}
               >
-                Wygeneruj ponownie
+                <StudioIcon name="refresh" /> Wygeneruj ponownie
               </button>
             )}
+            <button
+              type="button"
+              className="btn text-xs flex items-center gap-1 ml-auto"
+              onClick={handleDeleteSelected}
+              title="Usuń klip z osi czasu (Delete)"
+            >
+              <StudioIcon name="trash" /> Usuń klip
+            </button>
           </div>
         ) : (
           <div className="p-3 text-xs text-muted flex items-center">

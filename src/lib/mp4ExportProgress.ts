@@ -7,11 +7,13 @@ export const AUDIO_CLIPBOARD_SUCCESS_TOAST = "Audio skopiowane do schowka.";
 
 export interface Mp4ExportProgress {
   id: string;
-  phase: "start" | "render" | "done" | "error";
+  phase: "start" | "render" | "done" | "error" | "cancelled";
   percent: number;
   message: string;
   /** Remaining time in ms. Backend sends this once ffmpeg starts streaming progress. */
   etaMs?: number;
+  /** Absolute path to the rendered file when the export completed. */
+  filePath?: string;
 }
 
 export function subscribeMp4ExportProgress(

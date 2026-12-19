@@ -6,14 +6,12 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::app_settings::{
-    AppSettings, CursorIntegration, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX,
+    AppSettings, CursorIntegration, PROVIDER_ELEVENLABS, PROVIDER_GOOGLE, PROVIDER_MINIMAX,
+    PROVIDER_PARADEE, PROVIDER_VOICEBOX,
 };
-use crate::quick_hotkeys;
-use crate::quick_setup_window;
-use crate::playback_toast_window;
-use crate::toast_window;
-use crate::text_filters::{self, TextFilterPreset};
-use crate::audio::{convert_audio_file, prepare_mp3_for_clipboard, AudioFormat, ClipboardAudioTags};
+use crate::audio::{
+    convert_audio_file, prepare_mp3_for_clipboard, AudioFormat, ClipboardAudioTags,
+};
 use crate::avatars::{self, AvatarInfo};
 use crate::cursor_integration::{
     self, InstallReport, IntegrationStatus, McpIntegrationStatus, UninstallReport,
@@ -24,12 +22,20 @@ use crate::db::{
 };
 use crate::google::{GoogleTts, SpeakerConfig, TtsModelInfo, VOICES};
 use crate::minimax::{
-    MinimaxClonedVoice, MinimaxCloneOptions, MinimaxHealth, MinimaxLanguageInfo, MinimaxModelInfo,
-    MinimaxPresetVoice, MinimaxSynthesisOptions, MinimaxSyncVoicesResult, MinimaxVoiceDesignResult,
+    MinimaxCloneOptions, MinimaxClonedVoice, MinimaxHealth, MinimaxLanguageInfo, MinimaxModelInfo,
+    MinimaxPresetVoice, MinimaxSyncVoicesResult, MinimaxSynthesisOptions, MinimaxVoiceDesignResult,
+};
+use crate::minimax_subtitles::{
+    format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration, TimedWord,
 };
 use crate::paths::AppPaths;
 use crate::paths::{rename_dir, slugify_name, unique_slug};
+use crate::playback_toast_window;
+use crate::quick_hotkeys;
+use crate::quick_setup_window;
 use crate::state::AppState;
+use crate::text_filters::{self, TextFilterPreset};
+use crate::toast_window;
 use crate::voice_profiles::{
     apply_reroute_if_configured, find_voice_profile, generation_voice_avatar_keys,
 };
@@ -109,6 +115,8 @@ pub struct GenerateReq {
     pub minimax_pitch: Option<i32>,
     #[serde(default)]
     pub minimax_options: Option<MinimaxSynthesisOptions>,
+    #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
     /// Voice Box `/generate` extras (seed, chunking, normalize). Additive.
     #[serde(default)]
     pub voicebox_options: Option<crate::voicebox::VoiceBoxGenerationOptions>,
@@ -142,6 +150,22 @@ pub struct GenerateReq {
     /// Optional human label for project/session context (badge in history; not the title).
     #[serde(default)]
     pub context_label: Option<String>,
+    // === subtitle granularity (2026-09-09) — additive, optional ===
+    /// Controls how the subtitle sidecar (and the SRT that gets written next
+    /// to it) is generated. Free-form string so we can add new granularities
+    /// (eg. `character`, `phoneme-batch`) without a schema change. Recognised
+    /// values:
+    /// - `"word"` (default when omitted or unknown) — merge MiniMax's per-phoneme
+    ///   tokens into whole-word cues via `minimax_subtitles::merge_subwords_to_words`.
+    ///   This is what the Composer modal "Czasy słów" expects.
+    /// - `"phoneme"` — keep MiniMax's raw per-token stream verbatim; useful for
+    ///   per-syllable karaoke fill (`\kf` gold-fill in the karaoke ASS export).
+    /// - `"off"` — skip the SRT sidecar entirely. JSON sidecar is still
+    ///   written so the rest of the pipeline (avatar, video render) keeps
+    ///   working from the data it can still derive.
+    /// Any other value (or `None`) falls back to `"word"`.
+    #[serde(default)]
+    pub subtitle_granularity: Option<String>,
 }
 
 /// Where a generation came from — populated by external callers (Telegram
@@ -250,17 +274,16 @@ pub fn enqueue_request(state: &AppArc, req: GenerateReq) -> Result<Generation, S
         PROVIDER_GOOGLE,
         PROVIDER_VOICEBOX,
         PROVIDER_MINIMAX,
+        PROVIDER_PARADEE,
+        PROVIDER_ELEVENLABS,
     ];
     if !allowed_providers.contains(&eff_provider.as_str()) {
         return Err(format!(
-            "unknown provider '{eff_provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX})"
+            "unknown provider '{eff_provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX}, {PROVIDER_PARADEE}, {PROVIDER_ELEVENLABS})"
         ));
     }
     if !settings.is_provider_enabled(&eff_provider) {
-        let available: Vec<String> = settings
-            .enabled_provider_set()
-            .into_iter()
-            .collect();
+        let available: Vec<String> = settings.enabled_provider_set().into_iter().collect();
         return Err(format!(
             "provider '{eff_provider}' is not configured (Quick Setup wyłączył tego providera); available: [{}]",
             available.join(", ")
@@ -344,6 +367,7 @@ pub fn enqueue_request(state: &AppArc, req: GenerateReq) -> Result<Generation, S
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
         is_private,
+        has_subtitles: false,
     };
 
     if is_incognito {
@@ -371,17 +395,16 @@ pub fn enqueue_request(state: &AppArc, req: GenerateReq) -> Result<Generation, S
         // Auto-create the session if it doesn't exist (silently — this is
         // the "auto-detection" feature). Source defaults to "unknown" if
         // not derivable from the request.
-        if crate::chat::db::get_session(&conn, sid).map_err(err)?.is_none() {
-            let source_name = req
-                .source
-                .clone()
-                .unwrap_or_else(|| "unknown".to_string());
+        if crate::chat::db::get_session(&conn, sid)
+            .map_err(err)?
+            .is_none()
+        {
+            let source_name = req.source.clone().unwrap_or_else(|| "unknown".to_string());
             crate::chat::db::create_session(&conn, &source_name, None, None).map_err(err)?;
         }
         // User message: the original prompt that produced this reply.
         if let Some(prompt) = req.original_prompt.as_deref() {
-            crate::chat::db::add_message(&conn, sid, "user", prompt, None, None)
-                .map_err(err)?;
+            crate::chat::db::add_message(&conn, sid, "user", prompt, None, None).map_err(err)?;
         }
         // Assistant message: the text being synthesized. generation_id is
         // back-filled when the job finishes; for now we link via the gen
@@ -1414,14 +1437,48 @@ fn resolve_template_id(state: &AppArc, explicit: Option<String>) -> Result<Strin
 }
 
 #[tauri::command]
-pub fn export_generation_mp4_to_path(
+pub async fn export_generation_mp4_to_path(
     id: String,
     dest_path: String,
     template_id: Option<String>,
+    app: AppHandle,
     state: State<'_, AppArc>,
 ) -> Result<(), String> {
     let g = resolve_generation_or_err(state.inner(), &id)?;
-    let src = resolve_share_mp4_path(&state, &g, None, template_id, None)?;
+    let _ = app.emit(
+        "mp4-export-progress",
+        crate::video_export::Mp4ExportProgress {
+            id: id.clone(),
+            phase: "start".into(),
+            percent: 0.0,
+            message: "Przygotowuję MP4…".into(),
+            eta_ms: None,
+        },
+    );
+    let app_progress = app.clone();
+    let progress: Arc<dyn Fn(crate::video_export::Mp4ExportProgress) + Send + Sync> =
+        Arc::new(move |p| {
+            let _ = app_progress.emit("mp4-export-progress", &p);
+        });
+    let token = crate::video_export::begin_mp4_export(&id);
+    let token_for_render = token.clone();
+    let state_arc = state.inner().clone();
+    let export_id = id.clone();
+    let resolve_video = crate::video_export::bundled_video_resolver(&app);
+    let src = tauri::async_runtime::spawn_blocking(move || {
+        resolve_share_mp4_path(
+            &state_arc,
+            &g,
+            Some(progress),
+            template_id,
+            Some(&resolve_video),
+            Some(token_for_render),
+        )
+    })
+    .await
+    .map_err(err)?;
+    crate::video_export::finish_mp4_export(&export_id, &token);
+    let src = src?;
     let dest = PathBuf::from(&dest_path);
     if src == dest {
         return Ok(());
@@ -1430,6 +1487,118 @@ pub fn export_generation_mp4_to_path(
         std::fs::create_dir_all(parent).map_err(err)?;
     }
     let _ = std::fs::copy(&src, &dest).map_err(err)?;
+    let _ = app.emit(
+        "mp4-export-progress",
+        crate::video_export::Mp4ExportProgress {
+            id,
+            phase: "done".into(),
+            percent: 1.0,
+            message: "Zapisano MP4 na dysku".into(),
+            eta_ms: Some(0),
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_generation_mp4_export(id: String) -> bool {
+    crate::video_export::cancel_mp4_export(&id)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SubtitleWord {
+    pub text: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SubtitlePayload {
+    pub words: Vec<SubtitleWord>,
+    pub source_text: String,
+    pub duration_ms: u64,
+}
+
+fn load_generation_subtitles(state: &AppArc, id: &str) -> Result<Option<SubtitlePayload>, String> {
+    let Some(path) = generation_subtitles_path(state, id) else {
+        return Ok(None);
+    };
+    let bytes = std::fs::read(&path).map_err(err)?;
+    let g = state.db.get(id).map_err(err)?;
+    let audio_duration_ms = g
+        .as_ref()
+        .and_then(|row| row.duration_ms)
+        .filter(|v| *v > 0)
+        .map(|v| v as u64);
+    let words = parse_minimax_subtitles_with_duration(&bytes, audio_duration_ms).map_err(err)?;
+    // MiniMax's `Word` granularity ships per-phoneme sub-tokens in
+    // `timestamped_words`; the worker-level SRT sidecar merge happens
+    // separately. The SubtitlesModal UI consumes `getGenerationSubtitles`
+    // and previously received the raw sub-token stream, which read as
+    // letter-split text ("C ze ś , z"). Merge here too so the modal
+    // shows whole words. Idempotent if upstream already merged.
+    let words = merge_subwords_to_words(&words);
+    let source_text = g
+        .as_ref()
+        .map(|row| row.text.trim().to_string())
+        .unwrap_or_default();
+    let duration_ms = words
+        .last()
+        .map(|w| w.end_ms)
+        .unwrap_or(0)
+        .max(audio_duration_ms.unwrap_or(0));
+    let words = words
+        .into_iter()
+        .map(|w: TimedWord| SubtitleWord {
+            text: w.text,
+            start_ms: w.start_ms,
+            end_ms: w.end_ms,
+        })
+        .collect();
+    Ok(Some(SubtitlePayload {
+        words,
+        source_text,
+        duration_ms,
+    }))
+}
+
+#[tauri::command]
+pub fn get_generation_subtitles(
+    id: String,
+    state: State<'_, AppArc>,
+) -> Result<Option<SubtitlePayload>, String> {
+    load_generation_subtitles(state.inner(), &id)
+}
+
+#[tauri::command]
+pub fn export_generation_subtitles(
+    id: String,
+    dest_path: String,
+    format: String,
+    state: State<'_, AppArc>,
+) -> Result<(), String> {
+    let payload = load_generation_subtitles(state.inner(), &id)?
+        .ok_or_else(|| "brak pliku napisów dla tej generacji".to_string())?;
+    let dest = PathBuf::from(&dest_path);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(err)?;
+    }
+    let body = match format.as_str() {
+        "srt" => format_srt(
+            &payload
+                .words
+                .iter()
+                .map(|w| TimedWord {
+                    text: w.text.clone(),
+                    start_ms: w.start_ms,
+                    end_ms: w.end_ms,
+                })
+                .collect::<Vec<_>>(),
+        ),
+        "json" => serde_json::to_string_pretty(&payload.words).map_err(err)?,
+        other => return Err(format!("nieobsługiwany format napisów: {other}")),
+    };
+    std::fs::write(&dest, body).map_err(err)?;
     Ok(())
 }
 
@@ -1448,10 +1617,7 @@ fn clipboard_share_path(state: &AppArc, src: &Path, gen: &Generation) -> Result<
     let paths = read_paths(state)?;
     let share_dir = paths.temp.join("clipboard_share");
     std::fs::create_dir_all(&share_dir).map_err(err)?;
-    let stem = src
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("plik");
+    let stem = src.file_name().and_then(|s| s.to_str()).unwrap_or("plik");
     let dst = share_dir.join(format!("PRYWATNE_{stem}"));
     if dst != src {
         let _ = std::fs::copy(src, &dst).map_err(err)?;
@@ -1486,27 +1652,15 @@ pub async fn copy_generation_mp4_to_clipboard(
         let _ = app_progress.emit("mp4-export-progress", &p);
     });
 
-    // Build a closure that resolves bundled video resources via Tauri
-    // (so the default `tshub_baner.mp4` shipped under `bundle.resources`
-    // is found even when the user's path field is just a filename).
-    use tauri::Manager;
-    use crate::video_export::VideoPathResolver;
-    let resolver_app = app.clone();
-    let resolve_video: VideoPathResolver = std::sync::Arc::new(move |path: &str| {
-        let p = std::path::PathBuf::from(path);
-        if p.is_file() {
-            return Some(p);
-        }
-        resolver_app
-            .path()
-            .resolve(path, tauri::path::BaseDirectory::Resource)
-            .ok()
-    });
+    let resolve_video = crate::video_export::bundled_video_resolver(&app);
 
     let state_arc = state.inner().clone();
     let gen = g.clone();
     let tpl_id = template_id.clone();
     let resolve_video_for_blocking = resolve_video.clone();
+    let token = crate::video_export::begin_mp4_export(&id);
+    let token_for_render = token.clone();
+    let export_id = id.clone();
     let path = tauri::async_runtime::spawn_blocking(move || {
         resolve_share_mp4_path(
             &state_arc,
@@ -1514,10 +1668,13 @@ pub async fn copy_generation_mp4_to_clipboard(
             Some(progress),
             tpl_id,
             Some(&resolve_video_for_blocking),
+            Some(token_for_render),
         )
     })
     .await
-    .map_err(|e| format!("{e}"))??;
+    .map_err(|e| format!("{e}"))?;
+    crate::video_export::finish_mp4_export(&export_id, &token);
+    let path = path?;
 
     let clip_path = clipboard_share_path(state.inner(), &path, &g)?;
     let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("schowek: {e}"))?;
@@ -1629,14 +1786,20 @@ fn format_duration_short(ms: i64) -> String {
     }
 }
 
-fn generation_subtitles_path(state: &AppArc, id: &str) -> Option<PathBuf> {
+pub fn generation_subtitles_path(state: &AppArc, id: &str) -> Option<PathBuf> {
     let paths = read_paths(state).ok()?;
-    let path = paths.temp.join(format!("{id}_subtitles.json"));
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
+    // Prefer the live sidecar under temp/ (still in queue / just finished).
+    // Fall back to archive/ so the Composer "Czasy słów" modal keeps showing
+    // subtitles after the user has archived the generation.
+    let temp = paths.temp.join(format!("{id}_subtitles.json"));
+    if temp.is_file() {
+        return Some(temp);
     }
+    paths
+        .archive
+        .join(format!("{id}_subtitles.json"))
+        .is_file()
+        .then(|| paths.archive.join(format!("{id}_subtitles.json")))
 }
 
 fn karaoke_source_text(gen: &Generation) -> String {
@@ -1651,10 +1814,7 @@ fn wants_karaoke_export(
     if !template_karaoke {
         return false;
     }
-    subtitle_json
-        .as_ref()
-        .map(|p| p.is_file())
-        .unwrap_or(false)
+    subtitle_json.as_ref().map(|p| p.is_file()).unwrap_or(false)
         || !karaoke_source_text(gen).is_empty()
 }
 
@@ -1672,10 +1832,14 @@ fn render_share_mp4(
     gen: &Generation,
     dst: &Path,
     progress: Option<Arc<dyn Fn(crate::video_export::Mp4ExportProgress) + Send + Sync>>,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     template: &crate::video_template::VideoTemplate,
     resolve_video: Option<&crate::video_export::VideoPathResolver>,
 ) -> Result<(), String> {
-    use crate::video_export::{apply_template_to_opts, export_still_video_with_audio, ShareVideoExportOptions};
+    use crate::avatar_layer::{pre_render_avatar_overlay, AvatarRenderOptions};
+    use crate::video_export::{
+        apply_template_to_opts, export_still_video_with_audio, ShareVideoExportOptions,
+    };
     use crate::video_template::VideoLayer;
 
     if gen.file_path.trim().is_empty() {
@@ -1684,6 +1848,100 @@ fn render_share_mp4(
     let audio = PathBuf::from(&gen.file_path);
     if !audio.is_file() {
         return Err("plik audio nie istnieje".into());
+    }
+
+    // Detect the visible CoverLayer once. When its mode is
+    // `animated_avatar` we will (a) require an avatar JPG for the voice,
+    // (b) pre-render a silent overlay MP4 and feed it into the template
+    // pipeline as the cover source, and (c) clear the static cover rect
+    // so ffmpeg doesn't double-up with the profile image.
+    let cover_layer_mode = template.layers.iter().find_map(|l| match l {
+        VideoLayer::Cover {
+            visible: true,
+            mode,
+            ..
+        } => Some(mode.as_str()),
+        _ => None,
+    });
+    let wants_animated_cover = cover_layer_mode == Some("animated_avatar");
+
+    let mut animated_overlay_path: Option<PathBuf> = None;
+    if wants_animated_cover {
+        let paths = read_paths(state)?;
+        let provider = gen.provider.as_deref().unwrap_or("google");
+        let voice_id = gen.voice.trim();
+        let avatar_path = crate::avatars::voice_avatar_path(&paths, provider, voice_id);
+        if !avatar_path.is_file() {
+            return Err(format!(
+                "brak awatara dla głosu {} — wgraj awatar profilu, aby użyć okładki Animowany awatar",
+                voice_id
+            ));
+        }
+
+        // Per-layer mouthYRatio + mouthPhysics override the voice profile
+        // defaults so the user can tune the cover locally without losing
+        // the per-voice setting.
+        let (mouth_y_ratio, mouth_physics) = template
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                VideoLayer::Cover {
+                    visible: true,
+                    mouth_y_ratio,
+                    mouth_physics,
+                    ..
+                } => Some((*mouth_y_ratio, mouth_physics.clone())),
+                _ => None,
+            })
+            .unwrap_or((0.0_f32, None));
+
+        // Per-template override beats per-voice profile, which beats default.
+        // `0.0` in the template layer is the sentinel "use the profile default".
+        let mouth_y_ratio = if mouth_y_ratio > 0.0 {
+            mouth_y_ratio.clamp(0.1, 0.9)
+        } else {
+            state
+                .settings
+                .read()
+                .map(|s| {
+                    s.voice_profiles
+                        .iter()
+                        .find(|p| {
+                            p.provider.eq_ignore_ascii_case(provider) && p.voice.trim() == voice_id
+                        })
+                        .map(|p| p.mouth_y_ratio)
+                        .unwrap_or(0.55)
+                })
+                .unwrap_or(0.55)
+                .clamp(0.1, 0.9)
+        };
+
+        let overlay_dest = paths
+            .archive
+            .join("avatar_overlay")
+            .join(format!("{}_{}.mp4", &gen.id, &template.id));
+        if let Some(parent) = overlay_dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let overlay_opts = AvatarRenderOptions {
+            mouth_y_ratio,
+            mouth_physics,
+            // The overlay itself is silent and un-subtitled; the parent
+            // template adds karaoke + audio.
+            subtitle_mode: crate::avatar_layer::AvatarExportMode::NoSubs,
+            background: None,
+            ..Default::default()
+        };
+        pre_render_avatar_overlay(
+            gen,
+            &avatar_path,
+            generation_subtitles_path(state, &gen.id).as_deref(),
+            &overlay_dest,
+            &overlay_opts,
+        )
+        .map_err(err)?;
+        animated_overlay_path = Some(overlay_dest);
     }
 
     let cover = clipboard_cover_art(state, gen).unwrap_or_else(|| {
@@ -1697,13 +1955,19 @@ fn render_share_mp4(
     }
 
     let subtitle_json = generation_subtitles_path(state, &gen.id);
-    let uses_karaoke = wants_karaoke_export(gen, &subtitle_json, template.karaoke_layer().is_some());
+    let uses_karaoke =
+        wants_karaoke_export(gen, &subtitle_json, template.karaoke_layer().is_some());
 
     let footer_tpl = template
         .layers
         .iter()
         .find_map(|l| {
-            if let VideoLayer::Footer { template: ft, visible: true, .. } = l {
+            if let VideoLayer::Footer {
+                template: ft,
+                visible: true,
+                ..
+            } = l
+            {
                 Some(ft.as_str())
             } else {
                 None
@@ -1718,12 +1982,11 @@ fn render_share_mp4(
             mp4_title_lines(state, gen)
         },
         subtitle_json: subtitle_json.clone(),
-        fallback_karaoke_text: if uses_karaoke {
+        karaoke_text: if uses_karaoke {
             Some(karaoke_source_text(gen))
         } else {
             None
         },
-        audio_path: audio.clone(),
         footer_line: Some(expand_footer_template(footer_tpl, state, gen)),
         watermark_text: "TTS Hub".to_string(),
         watermark_logo: ensure_default_clipboard_cover(
@@ -1734,9 +1997,15 @@ fn render_share_mp4(
         .ok(),
         export_id: Some(gen.id.clone()),
         progress: progress.clone(),
+        cancel,
         ..Default::default()
     };
-    apply_template_to_opts(&mut opts, template, resolve_video);
+    apply_template_to_opts(
+        &mut opts,
+        template,
+        resolve_video,
+        animated_overlay_path.as_deref(),
+    )?;
 
     export_still_video_with_audio(&audio, &cover, dst, &opts).map_err(err)?;
     Ok(())
@@ -1756,7 +2025,10 @@ fn maybe_archive_mp4(
     let paths = read_paths(state)?;
     let export_id = crate::video_library::new_export_id();
     let archived = archive_mp4_copy(src, &paths.archive, &export_id).map_err(err)?;
-    let thumb_path = paths.archive.join("videos").join(format!("{export_id}.jpg"));
+    let thumb_path = paths
+        .archive
+        .join("videos")
+        .join(format!("{export_id}.jpg"));
     let _ = generate_thumbnail(&archived, &thumb_path);
     let thumb = if thumb_path.is_file() {
         Some(thumb_path)
@@ -1767,7 +2039,9 @@ fn maybe_archive_mp4(
     let src_mtime = file_mtime_ms(&PathBuf::from(&gen.file_path)).unwrap_or(0);
     let sub_mtime = generation_subtitles_path(state, &gen.id).and_then(|p| file_mtime_ms(&p));
     let hash = build_render_hash(template_id, &gen.id, src_mtime, sub_mtime);
-    let duration_ms = probe_audio_duration_ms(&PathBuf::from(&gen.file_path)).ok().map(|v| v as i64);
+    let duration_ms = probe_audio_duration_ms(&PathBuf::from(&gen.file_path))
+        .ok()
+        .map(|v| v as i64);
 
     let title = gen
         .title
@@ -1795,6 +2069,7 @@ fn resolve_share_mp4_path(
     progress: Option<Arc<dyn Fn(crate::video_export::Mp4ExportProgress) + Send + Sync>>,
     template_id: Option<String>,
     resolve_video: Option<&crate::video_export::VideoPathResolver>,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<PathBuf, String> {
     if gen.file_path.trim().is_empty() {
         return Err("brak pliku audio dla tej generacji".into());
@@ -1809,9 +2084,7 @@ fn resolve_share_mp4_path(
         let paths = read_paths(state)?;
         crate::video_template::load_template_by_id(&paths.root, &template_id).map_err(err)?
     };
-    let cache_base = clipboard_cache_dir(state)?
-        .join(&gen.id)
-        .join(&template_id);
+    let cache_base = clipboard_cache_dir(state)?.join(&gen.id).join(&template_id);
     std::fs::create_dir_all(&cache_base).map_err(err)?;
     let dst = cache_base.join(format!(
         "{}.mp4",
@@ -1819,7 +2092,8 @@ fn resolve_share_mp4_path(
     ));
     let meta_path = cache_base.join("video.meta.json");
     let subtitle_json = generation_subtitles_path(state, &gen.id);
-    let uses_karaoke = wants_karaoke_export(gen, &subtitle_json, template.karaoke_layer().is_some());
+    let uses_karaoke =
+        wants_karaoke_export(gen, &subtitle_json, template.karaoke_layer().is_some());
     let title_lines = if uses_karaoke {
         Vec::new()
     } else {
@@ -1856,7 +2130,7 @@ fn resolve_share_mp4_path(
         let _ = std::fs::remove_file(&dst);
     }
 
-    render_share_mp4(state, gen, &dst, progress, &template, resolve_video)?;
+    render_share_mp4(state, gen, &dst, progress, cancel, &template, resolve_video)?;
     let meta_json = serde_json::to_string_pretty(&cache_meta).map_err(err)?;
     std::fs::write(&meta_path, meta_json).map_err(err)?;
     Ok(dst)
@@ -1879,7 +2153,7 @@ struct VideoCacheMeta {
     updated_at: i64,
 }
 
-const KARAOKE_CACHE_VERSION: u32 = 10;
+const KARAOKE_CACHE_VERSION: u32 = 12;
 
 fn template_render_fingerprint(template: &crate::video_template::VideoTemplate) -> String {
     use std::collections::hash_map::DefaultHasher;
@@ -2044,7 +2318,12 @@ fn file_mtime_ms(path: &Path) -> Option<u128> {
         .map(|d| d.as_millis())
 }
 
-fn clipboard_cache_is_valid(meta_path: &Path, meta: &ClipboardCacheMeta, src: &Path, cover: Option<&Path>) -> bool {
+fn clipboard_cache_is_valid(
+    meta_path: &Path,
+    meta: &ClipboardCacheMeta,
+    src: &Path,
+    cover: Option<&Path>,
+) -> bool {
     if !meta_path.is_file() {
         return false;
     }
@@ -2058,9 +2337,7 @@ fn clipboard_cache_is_valid(meta_path: &Path, meta: &ClipboardCacheMeta, src: &P
         return false;
     }
     file_mtime_ms(src) == Some(meta.src_mtime_ms)
-        && cover
-            .map(file_mtime_ms)
-            .unwrap_or(None) == meta.cover_mtime_ms
+        && cover.map(file_mtime_ms).unwrap_or(None) == meta.cover_mtime_ms
 }
 
 /// Build clipboard-ready audio: MP3 with ID3 title/artist/album + cover art when possible.
@@ -2082,7 +2359,10 @@ fn resolve_clipboard_audio_path(
         std::fs::create_dir_all(&cache_dir).map_err(err)?;
         let cached = cache_dir.join(format!("{}.{}", gen.id, target.ext()));
         if cached.is_file() {
-            let use_cache = match (src.metadata().and_then(|m| m.modified()), cached.metadata().and_then(|m| m.modified())) {
+            let use_cache = match (
+                src.metadata().and_then(|m| m.modified()),
+                cached.metadata().and_then(|m| m.modified()),
+            ) {
                 (Ok(src_mtime), Ok(cache_mtime)) => cache_mtime >= src_mtime,
                 _ => true,
             };
@@ -2099,7 +2379,10 @@ fn resolve_clipboard_audio_path(
     let cover = clipboard_cover_art(state, gen);
     let cache_base = clipboard_cache_dir(state)?.join(&gen.id);
     std::fs::create_dir_all(&cache_base).map_err(err)?;
-    let dst = cache_base.join(format!("{}.mp3", sanitize_clipboard_filename(&clipboard_display_stem(gen))));
+    let dst = cache_base.join(format!(
+        "{}.mp3",
+        sanitize_clipboard_filename(&clipboard_display_stem(gen))
+    ));
     let meta_path = cache_base.join("meta.json");
     let cache_meta = ClipboardCacheMeta {
         src_mtime_ms: file_mtime_ms(&src).unwrap_or(0),
@@ -2174,9 +2457,11 @@ pub struct AppSettingsView {
     pub effective_archive_path: String,
     pub env_api_key_available: bool,
     pub env_minimax_api_key_available: bool,
+    pub env_elevenlabs_api_key_available: bool,
     pub effective_voicebox_url: String,
     pub env_voicebox_url: String,
     pub effective_minimax_configured: bool,
+    pub effective_elevenlabs_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2195,41 +2480,81 @@ pub fn get_app_settings(state: State<'_, AppArc>) -> Result<AppSettingsView, Str
     let paths = read_paths(&state)?;
     let effective_voicebox_url = settings.effective_voicebox_url(&state.env_voicebox_url);
     let effective_minimax_key = settings.effective_minimax_key(&state.env_minimax_key);
+    let effective_elevenlabs_key = settings.effective_elevenlabs_key(&state.env_elevenlabs_key);
     Ok(AppSettingsView {
         settings,
         effective_temp_path: paths.temp.to_string_lossy().to_string(),
         effective_archive_path: paths.archive.to_string_lossy().to_string(),
         env_api_key_available: !state.env_google_key.trim().is_empty(),
         env_minimax_api_key_available: !state.env_minimax_key.trim().is_empty(),
+        env_elevenlabs_api_key_available: !state.env_elevenlabs_key.trim().is_empty(),
         effective_voicebox_url,
         env_voicebox_url: state.env_voicebox_url.clone(),
         effective_minimax_configured: !effective_minimax_key.trim().is_empty(),
+        effective_elevenlabs_configured: !effective_elevenlabs_key.trim().is_empty(),
     })
 }
 
 #[tauri::command]
 pub fn set_app_settings(
-    settings: AppSettings,
+    mut settings: AppSettings,
     state: State<'_, AppArc>,
     app: AppHandle,
 ) -> Result<AppSettingsView, String> {
-    let prev_safe = state
+    let paradee_was_enabled = state
         .settings
         .read()
         .map_err(err)?
-        .safe_mode;
+        .is_provider_enabled(PROVIDER_PARADEE);
+    settings.normalize();
+    let paradee_enabled = settings.is_provider_enabled(PROVIDER_PARADEE);
+    let has_paradee_profiles = settings
+        .voice_profiles
+        .iter()
+        .any(|profile| profile.provider == PROVIDER_PARADEE);
+    if paradee_enabled && (!paradee_was_enabled || !has_paradee_profiles) {
+        seed_paradee_voice_profiles(&mut settings);
+    }
+    let prev_safe = state.settings.read().map_err(err)?.safe_mode;
     state.apply_and_save_settings(settings).map_err(err)?;
-    let next_safe = state
-        .settings
-        .read()
-        .map_err(err)?
-        .safe_mode;
+    let _ = app.emit_to("main", "app-settings-updated", ());
+    let next_safe = state.settings.read().map_err(err)?.safe_mode;
     if prev_safe != next_safe {
         emit_safe_mode_changed(state.inner(), next_safe);
     }
     state.apply_temp_retention().map_err(err)?;
     quick_hotkeys::reload_from_settings(&app, state.inner())?;
     get_app_settings(state)
+}
+
+fn seed_paradee_voice_profiles(settings: &mut AppSettings) {
+    const VOICES: &[(&str, &str)] = &[
+        ("bf_isabella", "Isabella · kobieta · UK"),
+        ("af_heart", "Heart · kobieta · USA"),
+        ("am_puck", "Puck · mężczyzna · USA"),
+        ("bm_fable", "Fable · mężczyzna · UK"),
+    ];
+
+    for (voice, name) in VOICES {
+        if settings
+            .voice_profiles
+            .iter()
+            .any(|profile| profile.provider == PROVIDER_PARADEE && profile.voice == *voice)
+        {
+            continue;
+        }
+        settings
+            .voice_profiles
+            .push(crate::voice_profiles::TtsVoiceProfile {
+                id: format!("paradee-{voice}"),
+                name: format!("{name} · Paradee"),
+                provider: PROVIDER_PARADEE.to_string(),
+                model: "paradee:1.2".to_string(),
+                voice: (*voice).to_string(),
+                ..crate::voice_profiles::TtsVoiceProfile::default()
+            });
+    }
+    crate::voice_profiles::normalize_voice_profiles(&mut settings.voice_profiles);
 }
 
 #[tauri::command]
@@ -2381,10 +2706,13 @@ pub async fn probe_voicebox(base_url: String) -> Result<ProbeResult, String> {
             let profile_count = profiles.as_ref().map(|p| p.len());
             let model_count = client.count_downloaded_tts_models().await.ok();
             let loaded_count = client.count_loaded_tts_models().await.ok();
-            let gpu = h
-                .gpu_type
-                .clone()
-                .unwrap_or_else(|| if h.gpu_available { "GPU".into() } else { "CPU".into() });
+            let gpu = h.gpu_type.clone().unwrap_or_else(|| {
+                if h.gpu_available {
+                    "GPU".into()
+                } else {
+                    "CPU".into()
+                }
+            });
             let mut parts = vec![
                 format!("Voice Box OK — status: {}", h.status),
                 format!("{gpu}"),
@@ -2429,6 +2757,41 @@ pub async fn probe_minimax(api_key: String) -> Result<ProbeResult, String> {
             profile_count: None,
         }),
     }
+}
+
+#[tauri::command]
+pub async fn probe_elevenlabs(api_key: String) -> Result<ProbeResult, String> {
+    match crate::elevenlabs::ElevenLabsClient::new(api_key)
+        .probe()
+        .await
+    {
+        Ok(count) => Ok(ProbeResult {
+            ok: true,
+            message: format!("Połączenie ElevenLabs OK · {count} głosów"),
+            model_count: None,
+            profile_count: Some(count),
+        }),
+        Err(e) => Ok(ProbeResult {
+            ok: false,
+            message: format!("{e:#}"),
+            model_count: None,
+            profile_count: None,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn list_elevenlabs_models(
+    state: State<'_, AppArc>,
+) -> Result<Vec<crate::elevenlabs::ElevenLabsModel>, String> {
+    state.elevenlabs.list_models().await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn list_elevenlabs_voices(
+    state: State<'_, AppArc>,
+) -> Result<Vec<crate::elevenlabs::ElevenLabsVoice>, String> {
+    state.elevenlabs.list_voices().await.map_err(err)
 }
 
 #[tauri::command]
@@ -2496,7 +2859,8 @@ pub async fn voicebox_server_install(
     let log = Arc::clone(&state.voicebox_server_log);
     let app_c = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::voicebox_server::install_dev_backend(&log, Some(&app_c)).map_err(|e| format!("{e:#}"))
+        crate::voicebox_server::install_dev_backend(&log, Some(&app_c))
+            .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| format!("install task join: {e}"))??;
@@ -2511,9 +2875,8 @@ pub async fn voicebox_server_install(
         status.bundled_spawn_ready = crate::voicebox_server::bundled_spawn_ready(Some(&app));
     }
     crate::voicebox_server::fill_install_flags(&mut status);
-    status.message = Some(
-        "Instalacja silnika zakończona. Możesz uruchomić lokalny silnik.".to_string(),
-    );
+    status.message =
+        Some("Instalacja silnika zakończona. Możesz uruchomić lokalny silnik.".to_string());
     Ok(status)
 }
 
@@ -2655,11 +3018,7 @@ pub async fn voicebox_get_profile(
     profile_id: String,
     state: State<'_, AppArc>,
 ) -> Result<VoiceBoxProfile, String> {
-    state
-        .voicebox
-        .get_profile(&profile_id)
-        .await
-        .map_err(err)
+    state.voicebox.get_profile(&profile_id).await.map_err(err)
 }
 
 #[tauri::command]
@@ -2688,7 +3047,11 @@ pub async fn voicebox_delete_profile(
     profile_id: String,
     state: State<'_, AppArc>,
 ) -> Result<(), String> {
-    state.voicebox.delete_profile(&profile_id).await.map_err(err)
+    state
+        .voicebox
+        .delete_profile(&profile_id)
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -2903,10 +3266,8 @@ fn merge_minimax_cloned_voices(
     local: &[MinimaxClonedVoice],
     api: &[MinimaxClonedVoice],
 ) -> Vec<MinimaxClonedVoice> {
-    let local_by_id: std::collections::HashMap<&str, &MinimaxClonedVoice> = local
-        .iter()
-        .map(|v| (v.voice_id.as_str(), v))
-        .collect();
+    let local_by_id: std::collections::HashMap<&str, &MinimaxClonedVoice> =
+        local.iter().map(|v| (v.voice_id.as_str(), v)).collect();
     let mut out: Vec<MinimaxClonedVoice> = api
         .iter()
         .map(|v| {
@@ -2921,11 +3282,61 @@ fn merge_minimax_cloned_voices(
                 name,
                 created_at: v.created_at,
                 output_vol: local_entry.and_then(|l| l.output_vol).or(v.output_vol),
+                pending_activation_until: None,
             }
         })
         .collect();
+    let now = chrono::Utc::now().timestamp();
+    for voice in local {
+        if voice
+            .pending_activation_until
+            .is_some_and(|until| until > now)
+            && !out.iter().any(|v| v.voice_id == voice.voice_id)
+        {
+            out.push(voice.clone());
+        }
+    }
     out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     out
+}
+
+#[cfg(test)]
+mod minimax_clone_sync_tests {
+    use super::*;
+
+    fn voice(pending_activation_until: Option<i64>) -> MinimaxClonedVoice {
+        MinimaxClonedVoice {
+            voice_id: "test_clone".into(),
+            name: "Local name".into(),
+            created_at: chrono::Utc::now().timestamp(),
+            output_vol: Some(2.0),
+            pending_activation_until,
+        }
+    }
+
+    #[test]
+    fn pending_clone_survives_repeated_sync_until_activation_deadline() {
+        let fresh = voice(Some(chrono::Utc::now().timestamp() + 3600));
+        let first = merge_minimax_cloned_voices(&[fresh], &[]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(merge_minimax_cloned_voices(&first, &[]).len(), 1);
+        assert!(merge_minimax_cloned_voices(&[voice(Some(0))], &[]).is_empty());
+        assert!(merge_minimax_cloned_voices(&[voice(None)], &[]).is_empty());
+    }
+
+    #[test]
+    fn api_confirmation_clears_pending_state_and_preserves_customization() {
+        let local = voice(Some(chrono::Utc::now().timestamp() + 3600));
+        let mut api = voice(None);
+        api.name = "API name".into();
+        api.output_vol = None;
+        let merged = merge_minimax_cloned_voices(&[local], &[api]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].name, "Local name");
+        assert_eq!(merged[0].output_vol, Some(2.0));
+        assert_eq!(merged[0].pending_activation_until, None);
+        assert!(merge_minimax_cloned_voices(&merged, &[]).is_empty());
+    }
 }
 
 fn sanitize_minimax_voice_refs(settings: &mut AppSettings, api_cloned: &[MinimaxClonedVoice]) {
@@ -2949,22 +3360,13 @@ fn sanitize_minimax_voice_refs(settings: &mut AppSettings, api_cloned: &[Minimax
     let fallback = api_cloned
         .first()
         .map(|v| v.voice_id.clone())
-        .or_else(|| {
-            valid
-                .iter()
-                .find(|id| id.starts_with("Polish_"))
-                .cloned()
-        })
+        .or_else(|| valid.iter().find(|id| id.starts_with("Polish_")).cloned())
         .unwrap_or_else(|| crate::minimax::DEFAULT_MINIMAX_VOICE_ID.to_string());
     settings.cursor_integration.voice = fallback;
 }
 
 pub async fn sync_minimax_voices_impl(state: &AppArc) -> Result<MinimaxSyncVoicesResult, String> {
-    let (presets, api_cloned, result) = state
-        .minimax
-        .sync_voices_from_api()
-        .await
-        .map_err(err)?;
+    let (presets, api_cloned, result) = state.minimax.sync_voices_from_api().await.map_err(err)?;
     let merged_cloned = {
         let settings = state.settings.read().map_err(err)?;
         merge_minimax_cloned_voices(&settings.minimax_cloned_voices, &api_cloned)
@@ -2983,7 +3385,9 @@ pub async fn sync_minimax_voices_impl(state: &AppArc) -> Result<MinimaxSyncVoice
 }
 
 #[tauri::command]
-pub async fn sync_minimax_voices(state: State<'_, AppArc>) -> Result<MinimaxSyncVoicesResult, String> {
+pub async fn sync_minimax_voices(
+    state: State<'_, AppArc>,
+) -> Result<MinimaxSyncVoicesResult, String> {
     sync_minimax_voices_impl(state.inner()).await
 }
 
@@ -2998,6 +3402,7 @@ pub async fn minimax_clone_voice_impl(
     prompt_text: Option<String>,
     clone_options: MinimaxCloneOptions,
 ) -> Result<MinimaxClonedVoice, String> {
+    crate::minimax_options::validate_voice_id(&voice_id)?;
     let source_bytes = std::fs::read(&source_path).map_err(err)?;
     let filename = std::path::Path::new(&source_path)
         .file_name()
@@ -3046,6 +3451,7 @@ pub async fn minimax_clone_voice_impl(
         name: name.trim().to_string(),
         created_at: chrono::Utc::now().timestamp(),
         output_vol: None,
+        pending_activation_until: Some(chrono::Utc::now().timestamp() + 7 * 24 * 60 * 60),
     };
     {
         let mut settings = state.settings.write().map_err(err)?;
@@ -3120,6 +3526,7 @@ pub async fn minimax_design_voice(
         name: format!("Design: {}", prompt.chars().take(40).collect::<String>()),
         created_at: chrono::Utc::now().timestamp(),
         output_vol: None,
+        pending_activation_until: None,
     };
     {
         let mut settings = state.settings.write().map_err(err)?;
@@ -3136,10 +3543,11 @@ pub async fn minimax_design_voice(
 pub async fn minimax_delete_voice(
     state: State<'_, AppArc>,
     voice_id: String,
+    voice_type: String,
 ) -> Result<(), String> {
     state
         .minimax
-        .delete_voice(&voice_id)
+        .delete_voice(&voice_id, &voice_type)
         .await
         .map_err(err)?;
     {
@@ -3484,12 +3892,8 @@ pub fn export_voice_profile_pack(
         .ok_or_else(|| format!("profil głosu nie istnieje: {}", profile_id.trim()))?
         .clone();
     let paths = read_paths(&state)?;
-    crate::voice_pack::export_voice_pack(
-        &paths,
-        &profile,
-        PathBuf::from(dest_path).as_path(),
-    )
-    .map_err(err)
+    crate::voice_pack::export_voice_pack(&paths, &profile, PathBuf::from(dest_path).as_path())
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -3516,9 +3920,7 @@ pub async fn pick_voice_pack_archive(app: AppHandle) -> Result<Option<String>, S
     pick_file_dialog(
         &app,
         "Importuj Voice Pack",
-        vec![
-            ("Voice Pack TTS Hub", vec!["ttshub-voice", "zip"]),
-        ],
+        vec![("Voice Pack TTS Hub", vec!["ttshub-voice", "zip"])],
     )
     .await
 }
@@ -3575,7 +3977,9 @@ pub fn get_clear_local_data_confirmation_word() -> String {
 }
 
 #[tauri::command]
-pub fn get_local_storage_stats(state: State<'_, AppArc>) -> Result<crate::local_storage::LocalStorageStats, String> {
+pub fn get_local_storage_stats(
+    state: State<'_, AppArc>,
+) -> Result<crate::local_storage::LocalStorageStats, String> {
     crate::local_storage::compute_stats(state.inner()).map_err(err)
 }
 
@@ -3620,7 +4024,10 @@ pub fn list_source_avatars(
 }
 
 #[tauri::command]
-pub fn get_origin_avatar(origin_kind: String, state: State<'_, AppArc>) -> Result<AvatarInfo, String> {
+pub fn get_origin_avatar(
+    origin_kind: String,
+    state: State<'_, AppArc>,
+) -> Result<AvatarInfo, String> {
     let kind = origin_kind.trim();
     if kind.is_empty() {
         return Err("origin_kind is required".into());
@@ -3755,6 +4162,168 @@ pub fn open_avatars_folder(state: State<'_, AppArc>) -> Result<(), String> {
     let paths = read_paths(&state)?;
     std::fs::create_dir_all(&paths.avatars).map_err(err)?;
     open_folder(&paths.avatars.to_string_lossy())
+}
+
+// ---------------------------------------------------------------------------
+// Avatar MP4 layer
+// ---------------------------------------------------------------------------
+
+use crate::avatar_layer::{AvatarExportMode, AvatarRenderOptions, AvatarRenderProgress};
+use crate::avatar_physics::MouthPhysicsParams;
+use crate::avatar_split::AvatarSplitResult;
+
+/// Preview the avatar split for a given voice — returns paths to the top/bottom
+/// PNGs and the mouth_y_pixel coordinate so the UI can show a calibration
+/// preview and let Kuba tune the slider per voice.
+#[tauri::command]
+pub async fn preview_avatar_split(
+    provider: String,
+    voice_id: String,
+    mouth_y_ratio: f32,
+    state: State<'_, AppArc>,
+) -> Result<AvatarSplitResult, String> {
+    use crate::avatars::voice_avatar_path;
+
+    avatars::validate_provider(&provider).map_err(err)?;
+    let voice_id = voice_id.trim();
+    if voice_id.is_empty() {
+        return Err("voice_id is required".into());
+    }
+
+    let paths = read_paths(&state)?;
+    let avatar_path = voice_avatar_path(&paths, &provider, voice_id);
+
+    if !avatar_path.is_file() {
+        return Err(format!(
+            "brak awatara dla głosu {} (szukano: {})",
+            voice_id,
+            avatar_path.display()
+        ));
+    }
+
+    let temp_dir = paths
+        .temp
+        .join(format!("avatar_preview_{}", uuid::Uuid::new_v4()));
+    let split =
+        crate::avatar_split::split_avatar(&avatar_path, &temp_dir, "preview", mouth_y_ratio)
+            .map_err(err)?;
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    Ok(split)
+}
+
+/// Persist `mouth_y_ratio` for a voice in its profile, so the slider stays
+/// sticky between sessions. Creates/updates the matching voice profile entry.
+#[tauri::command]
+pub async fn set_voice_avatar_mouth(
+    voice_id: String,
+    provider: String,
+    mouth_y_ratio: f32,
+    state: State<'_, AppArc>,
+) -> Result<(), String> {
+    let voice_id = voice_id.trim();
+    if voice_id.is_empty() {
+        return Err("voice_id is required".into());
+    }
+    let ratio = mouth_y_ratio.clamp(0.1, 0.9);
+
+    let mut settings = state.settings.write().map_err(err)?;
+    let profiles = &mut settings.voice_profiles;
+
+    let changed = if let Some(profile) = profiles
+        .iter_mut()
+        .find(|p| p.provider.eq_ignore_ascii_case(&provider) && p.voice.trim() == voice_id)
+    {
+        profile.mouth_y_ratio = ratio;
+        true
+    } else {
+        false
+    };
+
+    if changed {
+        settings.save(&state.settings_path).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Render an avatar MP4 with hard-burned subtitles for the given generation.
+/// Standalone command — the cover-mode pipeline in `render_share_mp4` uses
+/// the silent `pre_render_avatar_overlay` instead.
+#[tauri::command]
+pub async fn render_avatar_mp4(
+    id: String,
+    mouth_y_ratio: Option<f32>,
+    physics_json: Option<String>,
+    subtitle_mode: Option<String>,
+    background: Option<String>,
+    progress: tauri::ipc::Channel<AvatarRenderProgress>,
+    state: State<'_, AppArc>,
+) -> Result<String, String> {
+    let g = resolve_generation_or_err(state.inner(), &id)?;
+    if g.file_path.trim().is_empty() {
+        return Err("brak pliku audio dla tej generacji".into());
+    }
+
+    let (avatar_path, dest) = {
+        let paths = read_paths(&state)?;
+        let provider = g.provider.as_deref().unwrap_or("google");
+        let voice_id = g.voice.trim();
+        let avatar_path = crate::avatars::voice_avatar_path(&paths, provider, voice_id);
+        if !avatar_path.is_file() {
+            return Err(format!(
+                "brak awatara dla głosu {} (szukano: {})",
+                voice_id,
+                avatar_path.display()
+            ));
+        }
+        let dest = paths.archive.join(format!("{}_avatar.mp4", &g.id));
+        (avatar_path, dest)
+    };
+
+    let ratio = if let Some(r) = mouth_y_ratio {
+        r.clamp(0.1, 0.9)
+    } else {
+        let provider = g.provider.as_deref().unwrap_or("google");
+        let voice_id = g.voice.trim();
+        let settings = state.settings.read().map_err(err)?;
+        settings
+            .voice_profiles
+            .iter()
+            .find(|p| p.provider.eq_ignore_ascii_case(provider) && p.voice.trim() == voice_id)
+            .map(|p| p.mouth_y_ratio)
+            .unwrap_or(0.55)
+    };
+
+    let physics: Option<MouthPhysicsParams> = physics_json
+        .as_ref()
+        .and_then(|j| serde_json::from_str(j).ok());
+
+    let subtitle_mode = AvatarExportMode::parse(subtitle_mode.as_deref().unwrap_or("soft-subs"));
+
+    let progress_cb: Arc<dyn Fn(AvatarRenderProgress) + Send + Sync> = Arc::new(move |p| {
+        let _ = progress.send(p);
+    });
+
+    let opts = AvatarRenderOptions {
+        mouth_y_ratio: ratio,
+        mouth_physics: physics,
+        subtitle_mode,
+        background,
+        progress: Some(progress_cb),
+        ..Default::default()
+    };
+
+    let gen = g.clone();
+    let dest_clone = dest.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::avatar_layer::render_avatar_mp4(&gen, &avatar_path, None, &dest_clone, &opts)
+    })
+    .await
+    .map_err(|e| format!("join avatar render task: {e}"))?
+    .map_err(err)?;
+
+    Ok(dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -3942,9 +4511,7 @@ pub fn get_provider_usage(
 
 /// Roll up usage for every provider that has at least one generation.
 #[tauri::command]
-pub fn get_all_usage(
-    state: State<'_, AppArc>,
-) -> Result<Vec<crate::usage::ProviderUsage>, String> {
+pub fn get_all_usage(state: State<'_, AppArc>) -> Result<Vec<crate::usage::ProviderUsage>, String> {
     let now = chrono::Utc::now().timestamp();
     crate::usage::compute_all_providers(&state.db, now).map_err(err)
 }

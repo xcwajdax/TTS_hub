@@ -22,16 +22,14 @@ pub fn create_session(
 ) -> Result<ChatSession> {
     let id = format!("sess_{}", uuid::Uuid::new_v4());
     let now = chrono::Utc::now().timestamp_millis();
-    let default_title = title
-        .map(String::from)
-        .unwrap_or_else(|| {
-            chrono::DateTime::from_timestamp_millis(now)
-                .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-                .unwrap_or_else(|| "Nowa sesja".to_string())
-        });
-    let title_for_db = title.map(String::from).unwrap_or_else(|| {
-        format!("{source} {default_title}")
+    let default_title = title.map(String::from).unwrap_or_else(|| {
+        chrono::DateTime::from_timestamp_millis(now)
+            .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "Nowa sesja".to_string())
     });
+    let title_for_db = title
+        .map(String::from)
+        .unwrap_or_else(|| format!("{source} {default_title}"));
     let metadata_json = metadata.map(|v| v.to_string());
     conn.execute(
         "INSERT INTO chat_sessions (id, source, title, created_at, last_active_at, is_saved, message_count, metadata_json)
@@ -173,12 +171,11 @@ pub fn add_message(
 ) -> Result<ChatMessage> {
     let id = format!("msg_{}", uuid::Uuid::new_v4());
     let now = chrono::Utc::now().timestamp_millis();
-    let order: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(order_index), 0) + 1 FROM chat_messages WHERE session_id = ?1",
-            params![session_id],
-            |r| r.get(0),
-        )?;
+    let order: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(order_index), 0) + 1 FROM chat_messages WHERE session_id = ?1",
+        params![session_id],
+        |r| r.get(0),
+    )?;
     conn.execute(
         "INSERT INTO chat_messages (id, session_id, role, content, generation_id, voice_profile_id, created_at, order_index)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -237,13 +234,8 @@ pub fn cleanup_unsaved_older_than(conn: &Connection, max_age_ms: i64) -> Result<
 
 /// Lookup the `generation_id` (audio file pointer) for a given message id.
 /// Returns None if message has no audio or doesn't exist.
-pub fn message_generation_id(
-    conn: &Connection,
-    message_id: &str,
-) -> Result<Option<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT generation_id FROM chat_messages WHERE id = ?1",
-    )?;
+pub fn message_generation_id(conn: &Connection, message_id: &str) -> Result<Option<String>> {
+    let mut stmt = conn.prepare("SELECT generation_id FROM chat_messages WHERE id = ?1")?;
     let mut rows = stmt.query(params![message_id])?;
     if let Some(row) = rows.next()? {
         Ok(row.get(0)?)

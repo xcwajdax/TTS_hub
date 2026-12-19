@@ -110,6 +110,7 @@ export class StudioEngine {
   private buffers = new Map<string, AudioBuffer>();
   private startTime = 0;
   private startOffset = 0;
+  private idlePosition = 0;
   private playing = false;
 
   constructor() {
@@ -163,57 +164,93 @@ export class StudioEngine {
     this.scheduled = [];
   }
 
-  async play(timeline: RoleplayTimeline, fromSec = 0) {
+  /** Pozycja, od której wystartuje kolejne play() (gdy transport nie gra). */
+  setIdlePosition(sec: number) {
+    this.idlePosition = Math.max(0, sec);
+    this.startOffset = this.idlePosition;
+  }
+
+  getIdlePosition(): number {
+    return this.idlePosition;
+  }
+
+  async play(timeline: RoleplayTimeline, fromSecArg?: number) {
+    const fromSec = fromSecArg ?? this.idlePosition;
     await this.ctx.resume();
     this.stop();
     this.rebuildGraph(timeline);
     this.playing = true;
     this.startTime = this.ctx.currentTime;
     this.startOffset = fromSec;
+    this.idlePosition = fromSec;
 
     const solo = timeline.tracks.some((t) => t.solo);
     for (const clip of timeline.clips) {
-      const track = timeline.tracks.find((t) => t.id === clip.trackId);
-      if (!track) continue;
-      if (solo && !track.solo) continue;
-      const chain = this.trackChains.get(track.id);
-      if (!chain) continue;
-      const buf = this.buffers.get(clipBufferKey(clip));
-      if (!buf) continue;
+          const track = timeline.tracks.find((t) => t.id === clip.trackId);
+          if (!track) continue;
+          if (solo && !track.solo) continue;
+          const chain = this.trackChains.get(track.id);
+          if (!chain) continue;
 
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      const g = this.ctx.createGain();
-      src.connect(g);
-      g.connect(chain.input);
+          if (clip.kind === "pause") {
+            // Pause = cisza. Generujemy cichy source przez playDur żeby wypełnić czas.
+            const g = this.ctx.createGain();
+            g.gain.value = 0;
+            g.connect(chain.input);
+            const playDur = Math.max(
+              0,
+              clip.durationSec - Math.max(0, fromSec - clip.startSec),
+            );
+            if (playDur <= 0) continue;
+            const when = this.startTime + Math.max(0, clip.startSec - fromSec);
+            const src = this.ctx.createBufferSource();
+            const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+            src.buffer = silent;
+            src.connect(g);
+            src.start(when, 0, playDur);
+            this.scheduled.push(src);
+            src.onended = () => {
+              if (this.scheduled.length === 1) this.playing = false;
+            };
+            continue;
+          }
 
-      const when = this.startTime + Math.max(0, clip.startSec - fromSec);
-      const offset = clip.offsetSec + Math.max(0, fromSec - clip.startSec);
-      const maxPlaySec = Math.max(0, buf.duration - offset);
-      const playDur = Math.min(
-        clip.durationSec - Math.max(0, fromSec - clip.startSec),
-        maxPlaySec,
-      );
-      if (playDur <= 0) continue;
+          const buf = this.buffers.get(clipBufferKey(clip));
+          if (!buf) continue;
 
-      const clipLocalAtStart = Math.max(0, fromSec - clip.startSec);
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          const g = this.ctx.createGain();
+          src.connect(g);
+          g.connect(chain.input);
 
-      const scheduleGain = () => {
-        const t0 = when;
-        const steps = 32;
-        for (let i = 0; i <= steps; i++) {
-          const local = (i / steps) * playDur;
-          const clipLocal = clipLocalAtStart + local;
-          g.gain.setValueAtTime(clipGainAt(clip, clipLocal), t0 + local);
+          const when = this.startTime + Math.max(0, clip.startSec - fromSec);
+          const offset = clip.offsetSec + Math.max(0, fromSec - clip.startSec);
+          const maxPlaySec = Math.max(0, buf.duration - offset);
+          const playDur = Math.min(
+            clip.durationSec - Math.max(0, fromSec - clip.startSec),
+            maxPlaySec,
+          );
+          if (playDur <= 0) continue;
+
+          const clipLocalAtStart = Math.max(0, fromSec - clip.startSec);
+
+          const scheduleGain = () => {
+            const t0 = when;
+            const steps = 32;
+            for (let i = 0; i <= steps; i++) {
+              const local = (i / steps) * playDur;
+              const clipLocal = clipLocalAtStart + local;
+              g.gain.setValueAtTime(clipGainAt(clip, clipLocal), t0 + local);
+            }
+          };
+          scheduleGain();
+          src.start(when, offset, playDur);
+          this.scheduled.push(src);
+          src.onended = () => {
+            if (this.scheduled.length === 1) this.playing = false;
+          };
         }
-      };
-      scheduleGain();
-      src.start(when, offset, playDur);
-      this.scheduled.push(src);
-      src.onended = () => {
-        if (this.scheduled.length === 1) this.playing = false;
-      };
-    }
   }
 
   getPositionSec(): number {
@@ -222,8 +259,13 @@ export class StudioEngine {
   }
 
   getTimelineEnd(timeline: RoleplayTimeline): number {
-    return timeline.clips.reduce((m, c) => Math.max(m, c.startSec + c.durationSec), 0);
-  }
+      return timeline.clips.reduce((m, c) => Math.max(m, c.startSec + c.durationSec), 0);
+    }
+
+    /** Seek = restart play() z nowej pozycji. UI używa zamiast wywoływać play() bezpośrednio. */
+    async seek(timeline: RoleplayTimeline, toSec: number): Promise<void> {
+      await this.play(timeline, toSec);
+    }
 
   async renderOffline(timeline: RoleplayTimeline, sampleRate = 44100): Promise<AudioBuffer> {
     const duration = this.getTimelineEnd(timeline) + 0.5;
@@ -237,26 +279,39 @@ export class StudioEngine {
       trackGain.connect(master);
 
       for (const clip of timeline.clips.filter((c) => c.trackId === track.id)) {
-        const buf = this.buffers.get(clipBufferKey(clip));
-        if (!buf) continue;
-        const maxPlaySec = Math.max(0, buf.duration - clip.offsetSec);
-        const playDur = Math.min(clip.durationSec, maxPlaySec);
-        if (playDur <= 0) continue;
+              if (clip.kind === "pause") {
+                const g = offline.createGain();
+                g.gain.value = 0;
+                g.connect(trackGain);
+                if (clip.durationSec > 0) {
+                  const src = offline.createBufferSource();
+                  const silent = offline.createBuffer(1, 1, sampleRate);
+                  src.buffer = silent;
+                  src.connect(g);
+                  src.start(clip.startSec, 0, clip.durationSec);
+                }
+                continue;
+              }
+              const buf = this.buffers.get(clipBufferKey(clip));
+              if (!buf) continue;
+              const maxPlaySec = Math.max(0, buf.duration - clip.offsetSec);
+              const playDur = Math.min(clip.durationSec, maxPlaySec);
+              if (playDur <= 0) continue;
 
-        const src = offline.createBufferSource();
-        src.buffer = buf;
-        const g = offline.createGain();
-        const steps = 64;
-        const t0 = clip.startSec;
-        g.gain.setValueAtTime(clipGainAt(clip, 0), Math.max(0, t0 - 0.001));
-        for (let i = 0; i <= steps; i++) {
-          const clipLocal = (i / steps) * playDur;
-          g.gain.setValueAtTime(clipGainAt(clip, clipLocal), t0 + clipLocal);
-        }
-        src.connect(g);
-        g.connect(trackGain);
-        src.start(t0, clip.offsetSec, playDur);
-      }
+              const src = offline.createBufferSource();
+              src.buffer = buf;
+              const g = offline.createGain();
+              const steps = 64;
+              const t0 = clip.startSec;
+              g.gain.setValueAtTime(clipGainAt(clip, 0), Math.max(0, t0 - 0.001));
+              for (let i = 0; i <= steps; i++) {
+                const clipLocal = (i / steps) * playDur;
+                g.gain.setValueAtTime(clipGainAt(clip, clipLocal), t0 + clipLocal);
+              }
+              src.connect(g);
+              g.connect(trackGain);
+              src.start(t0, clip.offsetSec, playDur);
+            }
     }
 
     return offline.startRendering();

@@ -1,10 +1,14 @@
 import { open } from "@tauri-apps/plugin-dialog";
 
-import type { VideoLayer } from "../../types/videoTemplate";
+import type { CoverMouthPhysics, VideoLayer } from "../../types/videoTemplate";
 
 import { LAYER_LABELS } from "../../types/videoTemplate";
 
 import { normalizeVideoRect } from "../../lib/videoTemplateRect";
+
+import { clampMouthYRatio, DEFAULT_COVER_MOUTH_PHYSICS } from "../../lib/avatarProfiles";
+
+export { DEFAULT_COVER_MOUTH_PHYSICS };
 
 
 
@@ -170,7 +174,31 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
 
               value={layer.mode}
 
-              onChange={(e) => onChange({ mode: e.target.value } as Partial<VideoLayer>)}
+              onChange={(e) => {
+                const nextMode = e.target.value as
+                  | "profile"
+                  | "generation_color"
+                  | "fixed_image"
+                  | "animated_avatar";
+                // Seed default mouthYRatio + mouthPhysics when switching
+                // into animated_avatar so the cover renders something
+                // sensible out of the box. Round-trip through the type
+                // so missing fields are filled with sensible defaults.
+                if (nextMode === "animated_avatar") {
+                  const next: Partial<VideoLayer> = {
+                    mode: nextMode,
+                    mouthYRatio: clampMouthYRatio(undefined),
+                  };
+                  if (layer.type === "cover" && !layer.mouthPhysics) {
+                    (next as { mouthPhysics?: CoverMouthPhysics }).mouthPhysics = {
+                      ...DEFAULT_COVER_MOUTH_PHYSICS,
+                    };
+                  }
+                  onChange(next as Partial<VideoLayer>);
+                } else {
+                  onChange({ mode: nextMode } as Partial<VideoLayer>);
+                }
+              }}
 
             >
 
@@ -179,6 +207,8 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
               <option value="generation_color">Kolor generacji</option>
 
               <option value="fixed_image">Stały obraz</option>
+
+              <option value="animated_avatar">Animowany awatar</option>
 
             </select>
 
@@ -211,6 +241,57 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
             </select>
 
           </label>
+
+          {layer.mode === "animated_avatar" && (
+
+            <div className="flex flex-col gap-2 border-t border-border pt-2 mt-1">
+
+              <p className="text-[10px] text-muted leading-snug">
+
+                Animowany awatar. Parametry ust i fizyki są dostępne w
+
+                trzeciej kolumnie studia (podgląd splitu + zapis pozycji dla
+
+                głosu). Tryb zapisuje się jako część szablonu MP4.
+
+              </p>
+
+              <label className="flex flex-col gap-0.5">
+
+                <span className="text-muted">
+
+                  Pozycja ust (mouthYRatio, 0.1–0.9)
+
+                </span>
+
+                <input
+
+                  type="number"
+
+                  min={0.1}
+
+                  max={0.9}
+
+                  step={0.01}
+
+                  className="input text-xs py-1"
+
+                  value={layer.mouthYRatio ?? 0.55}
+
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    onChange({
+                      mouthYRatio: clampMouthYRatio(v),
+                    } as Partial<VideoLayer>);
+                  }}
+
+                />
+
+              </label>
+
+            </div>
+
+          )}
 
         </>
 
@@ -304,6 +385,35 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
 
         <>
 
+          <div className="rounded-md border border-border bg-panel/50 p-2">
+
+            <div className="mb-2 flex items-center justify-between">
+
+              <span className="font-medium">Podświetlanie</span>
+
+              <span className="text-[10px] text-accent">Podgląd na żywo</span>
+
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-panel2 p-1">
+
+              {([['smooth', 'Płynne'], ['word', 'Całe słowa']] as const).map(([value, label]) => (
+
+                <button
+                  key={value}
+                  type="button"
+                  className={`rounded px-2 py-1.5 text-[11px] transition-colors ${(layer.highlightMode ?? 'smooth') === value ? 'bg-accent text-bg font-medium' : 'text-muted hover:text-ink'}`}
+                  onClick={() => onChange({ highlightMode: value } as Partial<VideoLayer>)}
+                >
+                  {label}
+                </button>
+
+              ))}
+
+            </div>
+
+          </div>
+
           <label className="flex flex-col gap-0.5">
 
             <span className="text-muted">Źródło napisów</span>
@@ -318,7 +428,7 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
 
             >
 
-              <option value="minimax_json">MiniMax JSON</option>
+              <option value="minimax_json">Tekst generacji + czasy MiniMax</option>
 
               <option value="estimated_text">Szacowanie z tekstu</option>
 
@@ -368,6 +478,22 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
 
           <label className="flex flex-col gap-0.5">
 
+            <span className="text-muted">Czcionka</span>
+
+            <select
+              className="input text-xs py-1"
+              value={layer.fontName}
+              onChange={(e) => onChange({ fontName: e.target.value } as Partial<VideoLayer>)}
+            >
+              {['Arial', 'Inter', 'Montserrat', 'Roboto', 'Poppins'].map((font) => (
+                <option key={font} value={font}>{font}</option>
+              ))}
+            </select>
+
+          </label>
+
+          <label className="flex flex-col gap-0.5">
+
             <span className="text-muted">Rozmiar czcionki</span>
 
             <input
@@ -384,6 +510,48 @@ export default function VideoLayerInspector({ layer, canvasWidth, canvasHeight, 
 
               }
 
+            />
+
+          </label>
+
+          <div className="grid grid-cols-2 gap-2">
+
+            {([
+              ['primaryColor', 'Kolor tekstu', layer.primaryColor],
+              ['highlightColor', 'Aktywne słowo', layer.highlightColor],
+              ['backgroundColor', 'Tło napisów', layer.backgroundColor ?? '#000000'],
+            ] as const).map(([key, label, value]) => (
+
+              <label key={key} className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-muted">{label}</span>
+                <span className="flex items-center gap-1 rounded border border-border bg-panel px-1.5 py-1">
+                  <input
+                    type="color"
+                    className="h-5 w-6 shrink-0 cursor-pointer border-0 bg-transparent p-0"
+                    value={value.slice(0, 7)}
+                    onChange={(e) => onChange({ [key]: e.target.value } as Partial<VideoLayer>)}
+                  />
+                  <span className="truncate font-mono text-[9px] text-muted">{value.slice(0, 7).toUpperCase()}</span>
+                </span>
+              </label>
+
+            ))}
+
+          </div>
+
+          <label className="flex flex-col gap-1">
+
+            <span className="flex justify-between text-muted">
+              <span>Krycie tła</span>
+              <span>{Math.round((layer.backgroundOpacity ?? 0.55) * 100)}%</span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={layer.backgroundOpacity ?? 0.55}
+              onChange={(e) => onChange({ backgroundOpacity: Number(e.target.value) } as Partial<VideoLayer>)}
             />
 
           </label>

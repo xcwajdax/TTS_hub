@@ -1,9 +1,10 @@
 import type { TextFilterPreset } from "./lib/textFiltersTypes";
 import type { MinimaxSynthesisOptions } from "./lib/minimaxOptions";
 import type { VoiceBoxGenerationOptions } from "./lib/voiceboxOptions";
+import type { ElevenLabsSynthesisOptions } from "./lib/elevenlabsOptions";
 
 export type AudioFormat = "wav" | "mp3" | "ogg";
-export type TtsProvider = "google" | "voicebox" | "minimax";
+export type TtsProvider = "google" | "voicebox" | "minimax" | "paradee" | "elevenlabs";
 
 /** Any TTS model id returned by Google (list_models) or stored in history. */
 export type TtsModel = string;
@@ -35,6 +36,7 @@ export interface GenerateRequest {
   minimax_vol?: number | null;
   minimax_pitch?: number | null;
   minimax_options?: MinimaxSynthesisOptions | null;
+  elevenlabs_options?: ElevenLabsSynthesisOptions | null;
   voicebox_options?: VoiceBoxGenerationOptions | null;
   // === voice-profile attribution (2026-06-09) — optional ===
   // Id of the saved TtsVoiceProfile used for this generation. When set,
@@ -42,9 +44,16 @@ export interface GenerateRequest {
   // session is attached, on `chat_messages.voice_profile_id` too) so the
   // history items and chat bubbles can render the profile avatar/name.
   voice_profile_id?: string | null;
-  /** Optional project/session label (badge in history; title unchanged). */
-  context_label?: string | null;
-}
+    /** Optional project/session label (badge in history; title unchanged). */
+    context_label?: string | null;
+    // === subtitle granularity (2026-09-09) — optional ===
+    // When set, controls how the worker's subtitle sidecar is produced:
+    // - "word" (default when omitted) — merge MiniMax per-phoneme tokens
+    //   into whole-word cues (the Composer "Czasy słów" default).
+    // - "phoneme" — keep the raw per-token stream verbatim.
+    // - "off" — skip writing the SRT sidecar (JSON sidecar still written).
+    subtitle_granularity?: "word" | "phoneme" | "off" | null;
+  }
 
 export type GenerationSource =
   | "manual"
@@ -145,13 +154,18 @@ export interface Generation {
   origin_thread_id?: string | null;
   // === voice-profile attribution (2026-06-09) — optional ===
   // Snapshot of the saved TtsVoiceProfile id at generation time. The history
-  // UI resolves it against `appSettings.voice_profiles` to render a
-  // `<VoiceProfileBadge>` (avatar + name). When null, the UI falls back to
-  // fuzzy matching on (provider, model, voice) — or to a bare "voice" label.
-  voice_profile_id?: string | null;
-  context_label?: string | null;
-  is_private?: boolean;
-}
+    // UI resolves it against `appSettings.voice_profiles` to render a
+    // `<VoiceProfileBadge>` (avatar + name). When null, the UI falls back to
+    // fuzzy matching on (provider, model, voice) — or to a bare "voice" label.
+    voice_profile_id?: string | null;
+    context_label?: string | null;
+    is_private?: boolean;
+    // True when a `<id>_subtitles.json` sidecar exists for this generation.
+    // The Composer "Czasy słów" modal and history buttons key off this flag
+    // instead of probing the filesystem every render. Default false on legacy
+    // rows; worker (job_queue) flips it to true after writing the sidecar.
+    has_subtitles?: boolean;
+  }
 
 export interface UsageTotals {
   generations_done: number;
@@ -164,6 +178,21 @@ export interface UsageTotals {
 export interface UsageSummary {
   all_time: UsageTotals;
   current_session: UsageTotals;
+}
+
+/** MiniMax `subtitle_file` JSON, normalized to per-word timings. */
+export interface TimedWord {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
+export interface SubtitlePayload {
+  words: TimedWord[];
+  /** Source text from the Generation row (joined for context). */
+  sourceText: string;
+  /** Audio duration in ms, derived from the last word or generation row. */
+  durationMs: number;
 }
 
 export type HistoryScope = "session" | "archive" | "cursor" | "bots";

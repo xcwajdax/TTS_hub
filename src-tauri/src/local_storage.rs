@@ -213,7 +213,10 @@ pub fn clear_all(state: &Arc<AppState>) -> Result<ClearLocalDataResult> {
 
     {
         let default_sb = SoundboardSettings::default();
-        let mut sb = state.soundboard.write().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut sb = state
+            .soundboard
+            .write()
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         *sb = default_sb.clone();
         state.persist_soundboard(&default_sb)?;
     }

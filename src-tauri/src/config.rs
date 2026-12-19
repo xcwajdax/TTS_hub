@@ -5,6 +5,7 @@ pub struct Config {
     pub google_api_key: String,
     pub voicebox_base_url: String,
     pub minimax_api_key: String,
+    pub elevenlabs_api_key: String,
 }
 
 impl Config {
@@ -24,11 +25,13 @@ impl Config {
             .unwrap_or_else(|_| "http://127.0.0.1:17493".to_string());
 
         let minimax_api_key = std::env::var("MINIMAX_API_KEY").unwrap_or_default();
+        let elevenlabs_api_key = std::env::var("ELEVENLABS_API_KEY").unwrap_or_default();
 
         Ok(Self {
             google_api_key,
             voicebox_base_url,
             minimax_api_key,
+            elevenlabs_api_key,
         })
     }
 }

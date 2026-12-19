@@ -1285,15 +1285,17 @@ select option:hover {
 }
 /* Aktywny profil — górny pasek edytora */
 .text-filters-bar {
-  min-height: 2.75rem;
-  align-items: center;
-  padding-top: 0;
-  padding-bottom: 0;
+  min-height: 3.5rem;
 }
 
 .active-voice-profile-hero {
+  display: grid;
+  grid-template-columns: auto minmax(10rem, 1fr) auto;
+  grid-template-rows: 1.75rem 1.4rem;
+  column-gap: 0.5rem;
+  row-gap: 0.1rem;
   align-items: center;
-  min-height: 2.25rem;
+  width: 100%;
 }
 
 .active-voice-profile-hero__text {
@@ -1301,12 +1303,36 @@ select option:hover {
 }
 
 .active-voice-profile-hero__meta {
-  max-width: 18rem;
+  max-width: 28rem;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.active-voice-context__trigger {
-  padding: 0.125rem 0.25rem;
-  margin: -0.125rem -0.25rem;
+.active-voice-profile-hero__content {
+  min-width: 0;
+}
+
+.active-voice-profile-hero__avatar {
+  grid-row: 1 / span 2;
+  grid-column: 1;
+}
+
+.active-voice-profile-hero__identity {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.active-voice-profile-hero__actions {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .active-voice-context-chip {
@@ -1324,6 +1350,14 @@ select option:hover {
 }
 
 .active-voice-context__panel {
+  grid-column: 2 / span 2;
+  grid-row: 2;
+  min-width: 0;
+  padding-right: 0.5rem;
+  overflow: hidden;
+}
+
+.active-voice-context__panel--inline {
   animation: active-voice-context-in 120ms ease-out;
 }
 
@@ -1338,9 +1372,83 @@ select option:hover {
   }
 }
 
+.active-voice-context__grid {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: max-content;
+  margin: 0;
+}
+
+.active-voice-context__cell {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.2rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.active-voice-context__cell-label {
+  margin: 0;
+  font-size: 0.56rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--color-text-muted));
+}
+
+.active-voice-context__cell-value {
+  min-width: 0;
+  font-size: 0.65rem;
+  line-height: 1;
+  color: rgb(var(--color-text));
+}
+
+.active-voice-context__settings-btn {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgb(var(--color-accent2));
+  font-size: 0.625rem;
+  cursor: default;
+}
+
+.active-voice-context__settings-btn:hover {
+  color: rgb(var(--color-text));
+}
+
 .active-voice-profile-hero__avatar {
   display: block;
   line-height: 0;
+}
+
+@media (max-width: 720px) {
+  .active-voice-profile-hero {
+    grid-template-columns: auto minmax(8rem, 1fr) auto;
+  }
+
+  .active-voice-profile-hero__meta {
+    max-width: 12rem;
+  }
+
+  .active-voice-context__settings-btn {
+    font-size: 0;
+  }
+
+  .active-voice-context__settings-btn::after {
+    content: "Profil";
+    font-size: 0.625rem;
+  }
+
+  .active-voice-context__panel {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .active-voice-context__panel::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Obwódka okrągłego awatara głosu — inset box-shadow rysuje się w kształcie `rounded-full`

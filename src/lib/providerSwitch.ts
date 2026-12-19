@@ -23,6 +23,8 @@ export const PROVIDER_TABS: ProviderTab[] = [
   { id: "google", label: "Google Gemini", icon: "provider-google" },
   { id: "voicebox", label: "Voice Box", icon: "provider-voicebox" },
   { id: "minimax", label: "Minimax Portal", icon: "provider-minimax" },
+  { id: "paradee", label: "Paradee (lokalny)", icon: "provider-voicebox" },
+  { id: "elevenlabs", label: "ElevenLabs", icon: "provider-google" },
 ];
 
 const FALLBACK_VOICEBOX_MODELS: TtsModelInfo[] = [
@@ -106,6 +108,17 @@ export function switchProviderState(
       voice,
       multiSpeaker: false,
     };
+  }
+
+  if (provider === "paradee") {
+    const voice = ["bf_isabella", "af_heart", "am_puck", "bm_fable"].includes(state.voice)
+      ? state.voice
+      : "bf_isabella";
+    return { ...state, provider, model: "paradee:1.2", voice, multiSpeaker: false };
+  }
+
+  if (provider === "elevenlabs") {
+    return { ...state, provider, model: "eleven_multilingual_v2", voice: "", multiSpeaker: false };
   }
 
   const fallbackModels = ctx.models.length > 0 ? ctx.models : FALLBACK_TTS_MODELS;

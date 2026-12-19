@@ -3,11 +3,6 @@ import type { SettingsState } from "../components/Settings";
 import type { IconSlug } from "./icons";
 import { MINIMAX_LANGUAGE_CATALOG } from "./minimaxLanguages";
 import { PROVIDER_TABS } from "./providerSwitch";
-import {
-  resolvePlaybackPreviewMode,
-  type PlaybackPreviewMode,
-} from "./playbackPreviewRegistry";
-import type { TextFilterPreset } from "./textFiltersTypes";
 import { formatModelLabel } from "../ttsModels";
 import type { TtsProvider } from "../types";
 import { effectiveVoiceId } from "./voiceProfiles";
@@ -31,15 +26,7 @@ export interface ActiveVoiceContext {
   barMetaLine: string;
   barChips: ContextChip[];
   cardRows: ContextCardRow[];
-  filterPreviewMode: PlaybackPreviewMode;
-  filterPreviewLabel: string;
 }
-
-export const PLAYBACK_PREVIEW_LABELS: Record<PlaybackPreviewMode, string> = {
-  "karaoke-scroll": "Karaoke",
-  "step-guide": "Kroki",
-  "compact-title": "Brief",
-};
 
 function formatLanguage(code: string | null | undefined): string {
   if (!code?.trim()) return "—";
@@ -66,7 +53,6 @@ function voiceDisplayForSettings(ttsSettings: SettingsState): string {
 export function buildActiveVoiceContext(
   ttsSettings: SettingsState,
   activeProfile: TtsVoiceProfile | null,
-  activePreset: TextFilterPreset | null | undefined,
 ): ActiveVoiceContext {
   const provider = ttsSettings.provider;
   const providerTab = PROVIDER_TABS.find((t) => t.id === provider);
@@ -141,16 +127,6 @@ export function buildActiveVoiceContext(
     });
   }
 
-  const filterPreviewMode = resolvePlaybackPreviewMode(activePreset, activeProfile);
-  const filterPreviewLabel = PLAYBACK_PREVIEW_LABELS[filterPreviewMode];
-
-  if (activePreset) {
-    const enabledRules = activePreset.custom.filter((c) => c.enabled).length;
-    cardRows.push({ label: "Filtr", value: activePreset.name });
-    cardRows.push({ label: "Reguły własne", value: String(enabledRules) });
-    cardRows.push({ label: "Tryb podglądu", value: filterPreviewLabel });
-  }
-
   return {
     profileName,
     providerLabel,
@@ -159,7 +135,5 @@ export function buildActiveVoiceContext(
     barMetaLine,
     barChips,
     cardRows,
-    filterPreviewMode,
-    filterPreviewLabel,
   };
 }

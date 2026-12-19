@@ -108,11 +108,16 @@ pub fn roleplay_start_queue(
         .roleplay_queue
         .get()
         .ok_or_else(|| "kolejka roleplay nie jest gotowa".to_string())?;
-    queue.start_project(state.inner().clone(), project_id).map_err(err)
+    queue
+        .start_project(state.inner().clone(), project_id)
+        .map_err(err)
 }
 
 #[tauri::command]
-pub fn roleplay_pause_queue(state: State<'_, Arc<AppState>>, project_id: String) -> Result<(), String> {
+pub fn roleplay_pause_queue(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<(), String> {
     let queue = state
         .roleplay_queue
         .get()
@@ -122,7 +127,10 @@ pub fn roleplay_pause_queue(state: State<'_, Arc<AppState>>, project_id: String)
 }
 
 #[tauri::command]
-pub fn roleplay_resume_queue(state: State<'_, Arc<AppState>>, project_id: String) -> Result<(), String> {
+pub fn roleplay_resume_queue(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<(), String> {
     let queue = state
         .roleplay_queue
         .get()
@@ -133,7 +141,10 @@ pub fn roleplay_resume_queue(state: State<'_, Arc<AppState>>, project_id: String
 }
 
 #[tauri::command]
-pub fn roleplay_cancel_queue(state: State<'_, Arc<AppState>>, project_id: String) -> Result<(), String> {
+pub fn roleplay_cancel_queue(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<(), String> {
     let queue = state
         .roleplay_queue
         .get()
@@ -181,6 +192,111 @@ pub fn roleplay_regenerate_segment(
     queue
         .enqueue_segment(state.inner().clone(), project_id, segment_id)
         .map_err(err)
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+struct StoredTimelineClip {
+    id: String,
+    #[serde(alias = "trackId")]
+    track_id: String,
+    #[serde(default, alias = "segmentId")]
+    segment_id: Option<String>,
+    #[serde(default)]
+    source_path: String,
+    #[serde(default)]
+    generation_id: Option<String>,
+    #[serde(default, alias = "startSec")]
+    start_sec: f64,
+    #[serde(default, alias = "offsetSec")]
+    offset_sec: f64,
+    #[serde(default, alias = "durationSec")]
+    duration_sec: f64,
+    #[serde(default = "default_gain")]
+    gain_db: f32,
+    #[serde(default, alias = "fadeInSec")]
+    fade_in_sec: f64,
+    #[serde(default, alias = "fadeOutSec")]
+    fade_out_sec: f64,
+    #[serde(default, alias = "gainEnvelope")]
+    gain_envelope: Vec<serde_json::Value>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+struct StoredTimelineTrack {
+    id: String,
+    name: String,
+    #[serde(default, alias = "voiceProfileId")]
+    voice_profile_id: Option<String>,
+    #[serde(default = "default_gain")]
+    gain_db: f32,
+    #[serde(default)]
+    muted: bool,
+    #[serde(default)]
+    solo: bool,
+    #[serde(default)]
+    effects: Vec<serde_json::Value>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, Default)]
+struct StoredTimeline {
+    #[serde(default)]
+    tracks: Vec<StoredTimelineTrack>,
+    #[serde(default)]
+    clips: Vec<StoredTimelineClip>,
+}
+
+fn default_gain() -> f32 {
+    0.0
+}
+
+#[tauri::command]
+pub fn roleplay_delete_clip(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+    clip_id: String,
+) -> Result<RoleplayProject, String> {
+    let mut project = state
+        .db
+        .roleplay_get_project(&project_id)
+        .map_err(err)?
+        .ok_or_else(|| "projekt nie istnieje".to_string())?;
+
+    let mut stored: StoredTimeline =
+        serde_json::from_str(&project.timeline_json).unwrap_or_default();
+
+    let removed = stored.clips.iter().find(|c| c.id == clip_id).cloned();
+    let before = stored.clips.len();
+    stored.clips.retain(|c| c.id != clip_id);
+    if stored.clips.len() == before {
+        return Err(format!("klip {clip_id} nie istnieje"));
+    }
+
+    if let Some(removed) = removed {
+        if let Some(seg_id) = removed.segment_id.as_ref() {
+            if let Some(seg) = project.segments.iter_mut().find(|s| s.id == *seg_id) {
+                seg.status = SEG_STATUS_PENDING.to_string();
+                seg.generation_id = None;
+                seg.error = None;
+                state.db.roleplay_update_segment(seg).map_err(err)?;
+            }
+        }
+    }
+
+    let new_json = serde_json::to_string(&stored).map_err(err)?;
+    state
+        .db
+        .roleplay_update_timeline(&project_id, &new_json)
+        .map_err(err)?;
+
+    state
+        .db
+        .roleplay_get_project(&project_id)
+        .map_err(err)?
+        .ok_or_else(|| "projekt nie istnieje".to_string())
 }
 
 #[tauri::command]
@@ -338,8 +454,7 @@ pub async fn roleplay_export_mp4(
     let mut opts = ShareVideoExportOptions {
         title_lines: vec![project.name.clone()],
         subtitle_json: Some(subtitle_path.clone()),
-        fallback_karaoke_text: Some(fallback_text),
-        audio_path: audio.clone(),
+        karaoke_text: Some(fallback_text),
         footer_line: Some(footer),
         watermark_text: "TTS Hub".to_string(),
         watermark_logo: Some(cover.clone()),
@@ -348,7 +463,8 @@ pub async fn roleplay_export_mp4(
         karaoke_enabled: true,
         ..Default::default()
     };
-    apply_template_to_opts(&mut opts, &template, None);
+    let resolver = crate::video_export::bundled_video_resolver(&app);
+    apply_template_to_opts(&mut opts, &template, Some(&resolver), None)?;
 
     let audio_c = audio.clone();
     let cover_c = cover.clone();
@@ -429,7 +545,11 @@ fn build_roleplay_karaoke_words(project: &RoleplayProject) -> Vec<TimedWord> {
 
     let timeline: Timeline = serde_json::from_str(&project.timeline_json).unwrap_or_default();
     let seg_by_id: std::collections::HashMap<&str, &crate::roleplay::project::RoleplaySegment> =
-        project.segments.iter().map(|s| (s.id.as_str(), s)).collect();
+        project
+            .segments
+            .iter()
+            .map(|s| (s.id.as_str(), s))
+            .collect();
     let track_name: std::collections::HashMap<&str, String> = timeline
         .tracks
         .iter()
@@ -443,7 +563,11 @@ fn build_roleplay_karaoke_words(project: &RoleplayProject) -> Vec<TimedWord> {
         })
         .collect();
 
-    let mut clips: Vec<&TimelineClip> = timeline.clips.iter().filter(|c| c.segment_id.is_some()).collect();
+    let mut clips: Vec<&TimelineClip> = timeline
+        .clips
+        .iter()
+        .filter(|c| c.segment_id.is_some())
+        .collect();
     clips.sort_by(|a, b| {
         a.start_sec
             .partial_cmp(&b.start_sec)
@@ -527,6 +651,7 @@ pub fn build_generate_req_from_profile(
         minimax_vol: profile.minimax_vol,
         minimax_pitch: profile.minimax_pitch,
         minimax_options: profile.minimax_options.clone(),
+        elevenlabs_options: profile.elevenlabs_options.clone(),
         voicebox_options: profile.voicebox_options.clone(),
         original_prompt: None,
         chat_session_id: None,
@@ -542,6 +667,12 @@ pub fn build_generate_req_from_profile(
         // chat window) carries the badge back to the same profile.
         voice_profile_id: Some(profile.id.clone()),
         context_label: None,
+        // === subtitle granularity (2026-09-09) ===
+        // Roleplay segments currently don't surface granularity controls.
+        // Default to None (=> "word" merge) to preserve the existing
+        // behaviour; future scope: expose per-segment granularity via
+        // the segment editor.
+        subtitle_granularity: None,
     }
 }
 
@@ -554,4 +685,3 @@ pub fn resolve_voice_profile(
         .cloned()
         .ok_or_else(|| format!("nie znaleziono profilu głosu: {voice_profile_id}"))
 }
-

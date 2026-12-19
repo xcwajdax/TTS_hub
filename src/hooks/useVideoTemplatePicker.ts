@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getAppSettings } from "../api/tauri";
 import { listVideoTemplates } from "../lib/videoTemplates";
 import { BUILTIN_WHATSAPP_TEMPLATE_ID, type VideoTemplateMeta } from "../types/videoTemplate";
+import { isMockUiMode } from "../lib/mockUi/isMockUiMode";
 
 const STORAGE_KEY = "tts-hub.mp4.selected-template-id";
 
@@ -32,6 +33,12 @@ export function useVideoTemplatePicker() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
+      if (isMockUiMode()) {
+        const metas = await listVideoTemplates();
+        setTemplates(metas);
+        setSelectedIdState(BUILTIN_WHATSAPP_TEMPLATE_ID);
+        return;
+      }
       const [metas, settings] = await Promise.all([listVideoTemplates(), getAppSettings()]);
       setTemplates(metas);
       const defaultId =

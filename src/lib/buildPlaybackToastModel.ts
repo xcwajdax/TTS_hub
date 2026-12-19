@@ -52,7 +52,7 @@ export async function buildPlaybackToastModel(
 
   const preset = options.textFilters ? resolveActivePreset(options.textFilters) : null;
   const previewText = gen.text;
-  let previewMode = resolvePlaybackPreviewMode(preset, profile);
+  let previewMode = resolvePlaybackPreviewMode(preset);
   let steps: PlaybackToastViewModel["steps"];
   let intro: string | undefined;
 

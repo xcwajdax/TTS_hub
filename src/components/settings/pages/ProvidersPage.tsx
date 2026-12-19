@@ -11,6 +11,7 @@ import SettingsPageHeader from "../components/SettingsPageHeader";
 import SettingsSection from "../components/SettingsSection";
 import GoogleProviderSection from "../providers/GoogleProviderSection";
 import MinimaxProviderSection from "../providers/MinimaxProviderSection";
+import ElevenLabsProviderSection from "../providers/ElevenLabsProviderSection";
 import ProviderEnableSection from "../providers/ProviderEnableSection";
 import VoiceboxProviderSection from "../providers/VoiceboxProviderSection";
 import { PROVIDER_LABELS } from "../providers/providerLabels";
@@ -45,6 +46,8 @@ function providerStatus(
     }
     return view.minimax_api_key?.trim() ? "configured" : "missing";
   }
+  if (id === "paradee") return "configured";
+  if (id === "elevenlabs") return view.env_elevenlabs_api_key_available || view.effective_elevenlabs_configured || !!view.elevenlabs_api_key?.trim() ? "configured" : "missing";
   return "missing";
 }
 
@@ -62,7 +65,7 @@ export default function ProvidersPage({ view, update, onError }: Props) {
     <div className="flex flex-col gap-8 text-sm">
       <SettingsPageHeader
         title="Providery TTS"
-        description="Konfiguracja silników syntezy mowy. Provider to usługa TTS (Google, Voice Box, Minimax). Profile API to klucze Google — osobna sprawa od profili głosu w zakładce Profile głosu. Zmiany zapisują się automatycznie."
+        description="Konfiguracja kluczy API i silników syntezy mowy. Profile głosu są dostępne w osobnej zakładce. Zmiany zapisują się automatycznie."
       />
 
       <SettingsSection title="Włączone providery">
@@ -87,6 +90,19 @@ export default function ProvidersPage({ view, update, onError }: Props) {
             />
           </ProviderCard>
 
+          <ProviderCard
+            icon="provider-google"
+            title={PROVIDER_LABELS.elevenlabs.title}
+            status={providerStatus("elevenlabs", view, enabled)}
+            defaultExpanded={isProviderEnabled(enabled, "elevenlabs")}
+          >
+            <ElevenLabsProviderSection
+              apiKey={view.elevenlabs_api_key ?? ""}
+              envKeyAvailable={view.env_elevenlabs_api_key_available}
+              effectiveConfigured={view.effective_elevenlabs_configured}
+              onApiKeyChange={(v) => update("elevenlabs_api_key", v.trim() || null)}
+            />
+          </ProviderCard>
           <ProviderCard
             icon="provider-voicebox"
             title={PROVIDER_LABELS.voicebox.title}
@@ -116,6 +132,18 @@ export default function ProvidersPage({ view, update, onError }: Props) {
               onApiKeyChange={(v) => update("minimax_api_key", v.trim() || null)}
               onOpenMinimaxVoices={openMinimaxVoices}
             />
+          </ProviderCard>
+          <ProviderCard
+            icon="provider-voicebox"
+            title={PROVIDER_LABELS.paradee.title}
+            status={providerStatus("paradee", view, enabled)}
+            defaultExpanded={isProviderEnabled(enabled, "paradee")}
+          >
+            <p className="text-xs text-muted">
+              Synteza działa lokalnie przez Pythona. Wymagany jest pakiet <code>paradee</code>.
+              Aplikacja automatycznie wybiera interpreter z PATH, który poprawnie ładuje Paradee; można go wskazać zmienną
+              środowiskową <code>TTSHUB_PYTHON</code>. Głosy: Isabella, Heart, Puck i Fable (angielski).
+            </p>
           </ProviderCard>
         </div>
       </SettingsSection>

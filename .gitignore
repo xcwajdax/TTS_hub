@@ -6,6 +6,7 @@ dist-ssr
 .vscode
 .idea
 src-tauri/target
+src-tauri/target-*/
 target/
 src-tauri/gen
 src-tauri/resources/fast-work/*
@@ -37,3 +38,5 @@ Thumbs.db
 .hermes/
 docs/promo/video/work-full/concat.txt
 docs/promo/video/work-social/concat.txt
+.superdesign/tmp/
+tmp/

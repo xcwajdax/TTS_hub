@@ -5,6 +5,6 @@
 //! - `http_api` (HTTP routes: `/chat/*`)
 //! - The frontend ChatView tab (4th tab in AppViewTabs).
 
+pub mod commands;
 pub mod db;
 pub mod types;
-pub mod commands;
