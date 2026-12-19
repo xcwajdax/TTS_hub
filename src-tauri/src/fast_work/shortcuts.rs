@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
