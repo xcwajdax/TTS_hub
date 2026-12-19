@@ -1982,7 +1982,7 @@ fn render_share_mp4(
             mp4_title_lines(state, gen)
         },
         subtitle_json: subtitle_json.clone(),
-        fallback_karaoke_text: if uses_karaoke {
+        karaoke_text: if uses_karaoke {
             Some(karaoke_source_text(gen))
         } else {
             None

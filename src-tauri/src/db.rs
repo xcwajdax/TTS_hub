@@ -1533,6 +1533,7 @@ mod tests {
             duration_ms: None,
             generation_ms: None,
             file_path: format!("/tmp/{id}.mp3"),
+            has_subtitles: false,
             is_archived: false,
             session_id: session_id.into(),
             source: "manual".into(),

@@ -21,6 +21,7 @@ import type {
   Generation,
   HistoryScope,
   JobScope,
+  SubtitlePayload,
   UsageSummary,
 } from "../types";
 import type { TtsModelInfo } from "../ttsModels";
@@ -229,6 +230,27 @@ export async function exportGenerationMp4ToPath(
     destPath,
     templateId: templateId ?? null,
   });
+}
+
+/**
+ * Read parsed MiniMax word timings for a generation. Returns null when the
+ * generation has no sidecar subtitle JSON on disk (e.g. async polling path).
+ */
+export async function getGenerationSubtitles(id: string): Promise<SubtitlePayload | null> {
+  return invoke<SubtitlePayload | null>("get_generation_subtitles", { id });
+}
+
+/**
+ * Save parsed word timings as SRT (subtitle file) or JSON (portable list).
+ * Throws when the generation has no subtitles — call `getGenerationSubtitles`
+ * first to check.
+ */
+export async function exportGenerationSubtitles(
+  id: string,
+  destPath: string,
+  format: "srt" | "json",
+): Promise<void> {
+  return invoke("export_generation_subtitles", { id, destPath, format });
 }
 
 export async function revealInExplorer(path: string): Promise<void> {

@@ -1430,6 +1430,7 @@ async fn audio_subtitles(
             let parsed = crate::minimax_subtitles::parse_minimax_subtitles(&bytes);
             match parsed {
                 Ok(words) => {
+                    let words = crate::minimax_subtitles::merge_subwords_to_words(&words);
                     let srt = crate::minimax_subtitles::format_srt(&words);
                     (
                         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],

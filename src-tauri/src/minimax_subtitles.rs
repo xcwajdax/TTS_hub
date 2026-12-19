@@ -128,13 +128,26 @@ fn push_segment_words(segment: &Value, out: &mut Vec<TimedWord>) {
 }
 
 fn word_from_object(obj: &Value) -> Option<TimedWord> {
-    let text = text_field(obj)?;
+    let text = token_text_field(obj)?;
     let (start, end) = timing_pair(obj)?;
     Some(TimedWord {
         text,
         start_ms: start,
         end_ms: end.max(start + 1),
     })
+}
+
+/// MiniMax uses whitespace-only timed tokens as word boundaries. They must
+/// survive parsing so `merge_subwords_to_words` can close the current word.
+fn token_text_field(obj: &Value) -> Option<String> {
+    for key in ["word", "text", "content", "token", "value"] {
+        if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
+            if !s.is_empty() {
+                return Some(s.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn text_field(obj: &Value) -> Option<String> {
@@ -280,16 +293,6 @@ pub fn format_srt(words: &[TimedWord]) -> String {
     out
 }
 
-/// Write an SRT file next to a generated audio file.
-pub fn write_srt(words: &[TimedWord], dest: &Path) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).context("create srt dir")?;
-    }
-    let body = format_srt(words);
-    std::fs::write(dest, body).context("write srt subtitles")?;
-    Ok(())
-}
-
 fn ms_to_srt_time(ms: u64) -> String {
     let total = ms;
     let hours = total / 3_600_000;
@@ -371,38 +374,109 @@ pub fn merge_subwords_to_words(words: &[TimedWord]) -> Vec<TimedWord> {
     out
 }
 
-/// Expand sentence-level cues into per-word timings for visible karaoke.
-pub fn expand_sentences_to_words(words: Vec<TimedWord>) -> Vec<TimedWord> {
-    let mut out = Vec::new();
-    for word in words {
-        let parts: Vec<&str> = word.text.split_whitespace().collect();
-        if parts.len() <= 1 {
-            out.push(word);
-            continue;
-        }
-        let total_chars: usize = parts.iter().map(|p| p.len()).sum::<usize>().max(1);
-        let duration = word
-            .end_ms
-            .saturating_sub(word.start_ms)
-            .max(parts.len() as u64 * 40);
-        let mut cursor = word.start_ms;
-        for (i, part) in parts.iter().enumerate() {
-            let share = part.len();
-            let word_dur = if i + 1 == parts.len() {
-                word.end_ms.saturating_sub(cursor)
-            } else {
-                (duration * share as u64) / total_chars as u64
-            }
-            .max(40);
-            out.push(TimedWord {
-                text: (*part).to_string(),
-                start_ms: cursor,
-                end_ms: cursor + word_dur,
-            });
-            cursor += word_dur;
-        }
+/// Apply provider timings to the exact text that was sent to TTS.
+///
+/// MiniMax subtitle JSON is treated only as a timing track. Its text may be
+/// split into phonemes, normalized by the provider, or otherwise differ from
+/// the generation text. The returned words always come from `source_text`;
+/// their boundaries are projected onto the timed provider text by character
+/// position, preserving pauses between adjacent MiniMax cues.
+pub fn apply_timings_to_source_text(
+    source_text: &str,
+    timing_words: &[TimedWord],
+) -> Vec<TimedWord> {
+    let source_words: Vec<String> = source_text
+        .split_whitespace()
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect();
+    let timed: Vec<(&TimedWord, usize)> = timing_words
+        .iter()
+        .filter_map(|word| {
+            let units = visible_char_count(&word.text);
+            (units > 0).then_some((word, units))
+        })
+        .collect();
+    if source_words.is_empty() || timed.is_empty() {
+        return Vec::new();
     }
-    out
+
+    let source_units: Vec<usize> = source_words
+        .iter()
+        .map(|word| visible_char_count(word).max(1))
+        .collect();
+    let total_source_units = source_units.iter().sum::<usize>().max(1);
+    let total_timing_units = timed.iter().map(|(_, units)| *units).sum::<usize>().max(1);
+    let mut source_cursor = 0usize;
+
+    source_words
+        .into_iter()
+        .zip(source_units)
+        .map(|(text, units)| {
+            let start_ms = time_at_source_boundary(
+                &timed,
+                source_cursor,
+                total_source_units,
+                total_timing_units,
+                BoundarySide::Start,
+            );
+            source_cursor += units;
+            let end_ms = time_at_source_boundary(
+                &timed,
+                source_cursor,
+                total_source_units,
+                total_timing_units,
+                BoundarySide::End,
+            )
+            .max(start_ms + 1);
+            TimedWord {
+                text,
+                start_ms,
+                end_ms,
+            }
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundarySide {
+    Start,
+    End,
+}
+
+fn visible_char_count(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+fn time_at_source_boundary(
+    timed: &[(&TimedWord, usize)],
+    source_offset: usize,
+    total_source_units: usize,
+    total_timing_units: usize,
+    side: BoundarySide,
+) -> u64 {
+    if source_offset == 0 {
+        return timed[0].0.start_ms;
+    }
+    if source_offset >= total_source_units {
+        return timed.last().map(|(word, _)| word.end_ms).unwrap_or(0);
+    }
+
+    let target = source_offset as f64 * total_timing_units as f64 / total_source_units as f64;
+    let mut cursor = 0usize;
+    for (word, units) in timed {
+        let next = cursor + *units;
+        let contains = target < next as f64 || (side == BoundarySide::End && target <= next as f64);
+        if contains {
+            let fraction = ((target - cursor as f64) / *units as f64).clamp(0.0, 1.0);
+            let duration = word.end_ms.saturating_sub(word.start_ms) as f64;
+            return word.start_ms + (duration * fraction).round() as u64;
+        }
+        cursor = next;
+    }
+
+    timed.last().map(|(word, _)| word.end_ms).unwrap_or(0)
 }
 
 /// Evenly distribute words across audio duration when MiniMax subtitles are missing.
@@ -463,18 +537,33 @@ pub struct KaraokeAssLayout {
     pub play_res_x: u32,
     pub play_res_y: u32,
     pub font_size: u32,
+    pub font_name: String,
+    pub primary_color: String,
+    pub highlight_color: String,
+    pub background_color: String,
+    pub background_opacity: f32,
+    pub outline: u32,
+    pub highlight_mode: String,
     pub margin_v: u32,
     pub clip: Option<(u32, u32, u32, u32)>,
     pub scroll_mode: KaraokeScrollMode,
     pub audio_end_ms: Option<u64>,
 }
 
+#[cfg(test)]
 impl KaraokeAssLayout {
     pub fn classic(play_res_x: u32, play_res_y: u32, font_size: u32, margin_v: u32) -> Self {
         Self {
             play_res_x,
             play_res_y,
             font_size,
+            font_name: subtitle_font_name().to_string(),
+            primary_color: "#A8B0C0".to_string(),
+            highlight_color: "#FFD700".to_string(),
+            background_color: "#000000".to_string(),
+            background_opacity: 0.55,
+            outline: 3,
+            highlight_mode: "smooth".to_string(),
             margin_v,
             clip: None,
             scroll_mode: KaraokeScrollMode::Classic,
@@ -484,6 +573,7 @@ impl KaraokeAssLayout {
 }
 
 /// Build karaoke ASS — full line with gold fill per word (`\kf`), below the cover art.
+#[cfg(test)]
 pub fn write_karaoke_ass(words: &[TimedWord], dest: &Path, video_height: u32) -> Result<()> {
     write_karaoke_ass_styled(
         words,
@@ -495,6 +585,7 @@ pub fn write_karaoke_ass(words: &[TimedWord], dest: &Path, video_height: u32) ->
     )
 }
 
+#[cfg(test)]
 pub fn write_karaoke_ass_styled(
     words: &[TimedWord],
     dest: &Path,
@@ -515,8 +606,16 @@ pub fn write_karaoke_ass_with_layout(
     dest: &Path,
     layout: &KaraokeAssLayout,
 ) -> Result<()> {
-    let font = subtitle_font_name();
+    let font = layout.font_name.trim();
+    let font = if font.is_empty() {
+        subtitle_font_name()
+    } else {
+        font
+    };
     let font_size = layout.font_size.max(12);
+    let primary_color = ass_color(&layout.primary_color, 1.0);
+    let highlight_color = ass_color(&layout.highlight_color, 1.0);
+    let background_color = ass_color(&layout.background_color, layout.background_opacity);
     let margin_v = layout.margin_v.min(layout.play_res_y.saturating_sub(80));
     let alignment = match layout.scroll_mode {
         KaraokeScrollMode::Classic => 2,
@@ -538,12 +637,12 @@ pub fn write_karaoke_ass_with_layout(
          \n\
          [V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Karaoke,{font},{font_size},&H00A8B0C0,&H0000D7FF,&H101010,&H96000000,0,0,0,0,100,100,0,0,1,3,1,{alignment},40,40,{margin_v},1\n\
+         Style: Karaoke,{font},{font_size},{primary_color},{highlight_color},&H101010,{background_color},0,0,0,0,100,100,0,0,3,{},0,{alignment},40,40,{margin_v},1\n\
          \n\
          [Events]\n\
          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
          {events}",
-        layout.play_res_x, layout.play_res_y,
+        layout.play_res_x, layout.play_res_y, layout.outline,
     );
 
     if let Some(parent) = dest.parent() {
@@ -565,7 +664,7 @@ fn classic_events(words: &[TimedWord], layout: &KaraokeAssLayout) -> String {
             "Dialogue: 0,{},{},Karaoke,,0,0,0,,{}\n",
             ms_to_ass_time(start_ms),
             ms_to_ass_time(end_ms.max(start_ms + 40)),
-            karaoke_fill_text(&line, false, 0),
+            karaoke_fill_text(&line, false, 0, &layout.highlight_mode),
         ));
     }
     events
@@ -648,7 +747,7 @@ fn line_focus_events(words: &[TimedWord], layout: &KaraokeAssLayout) -> String {
                 "\\c&H00C0C8D0&"
             };
             let text = if is_active {
-                karaoke_fill_text(neighbor, false, 0)
+                karaoke_fill_text(neighbor, false, 0, &layout.highlight_mode)
             } else {
                 plain_line_text(neighbor, false, 0)
             };
@@ -735,7 +834,7 @@ fn smooth_events(words: &[TimedWord], layout: &KaraokeAssLayout) -> String {
         } else {
             format!("\\move({cx},{hy1},{cx},{hy2})")
         };
-        let karaoke = karaoke_fill_text(line, !is_last, max_chars);
+        let karaoke = karaoke_fill_text(line, !is_last, max_chars, &layout.highlight_mode);
         events.push_str(&format!(
             "Dialogue: 1,{},{},Karaoke,,0,0,0,,{{{highlight_move}{clip}\\an5\\fs{fs}\\b1\\c&H00FFFFFF&\\alpha&H00&}}{karaoke}\n",
             ms_to_ass_time(line_start),
@@ -781,18 +880,43 @@ fn line_span(line: &[TimedWord]) -> (u64, u64) {
     (start, end.max(start + 40))
 }
 
-fn karaoke_fill_text(line: &[TimedWord], justify: bool, target_chars: usize) -> String {
+fn karaoke_fill_text(
+    line: &[TimedWord],
+    justify: bool,
+    target_chars: usize,
+    highlight_mode: &str,
+) -> String {
     let gaps = justify_gap_spaces(line, justify, target_chars);
     let mut out = String::new();
     for (i, word) in line.iter().enumerate() {
         let dur_cs = ((word.end_ms.saturating_sub(word.start_ms)).max(40) / 10) as i64;
-        out.push_str(&format!("{{\\kf{dur_cs}}}{}", ass_escape(&word.text)));
+        let tag = if highlight_mode.eq_ignore_ascii_case("word") {
+            "k"
+        } else {
+            "kf"
+        };
+        out.push_str(&format!("{{\\{tag}{dur_cs}}}{}", ass_escape(&word.text)));
         if i + 1 < line.len() {
             let spaces = gaps.get(i).copied().unwrap_or(1).max(1);
             out.push_str(&" ".repeat(spaces));
         }
     }
     out
+}
+
+fn ass_color(value: &str, opacity: f32) -> String {
+    let raw = value.trim().trim_start_matches('#');
+    let expanded = if raw.len() == 3 {
+        raw.chars().flat_map(|c| [c, c]).collect::<String>()
+    } else {
+        raw.to_string()
+    };
+    let parsed = u32::from_str_radix(expanded.get(..6).unwrap_or("000000"), 16).unwrap_or(0);
+    let r = (parsed >> 16) & 0xff;
+    let g = (parsed >> 8) & 0xff;
+    let b = parsed & 0xff;
+    let alpha = ((1.0 - opacity.clamp(0.0, 1.0)) * 255.0).round() as u32;
+    format!("&H{alpha:02X}{b:02X}{g:02X}{r:02X}")
 }
 
 fn plain_line_text(line: &[TimedWord], justify: bool, target_chars: usize) -> String {
@@ -930,6 +1054,36 @@ mod tests {
     }
 
     #[test]
+    fn preserves_whitespace_tokens_as_word_boundaries() {
+        let json = r#"{
+            "timestamped_words": [
+                {"word": "Cz", "time_begin": 43, "time_end": 120},
+                {"word": "eść,", "time_begin": 120, "time_end": 360},
+                {"word": " ", "time_begin": 360, "time_end": 400},
+                {"word": "z", "time_begin": 400, "time_end": 470},
+                {"word": " ", "time_begin": 470, "time_end": 500},
+                {"word": "przyjemnością", "time_begin": 500, "time_end": 1100}
+            ]
+        }"#;
+
+        let tokens = parse_minimax_subtitles(json.as_bytes()).unwrap();
+        assert_eq!(tokens[2].text, " ");
+
+        let words = merge_subwords_to_words(&tokens);
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| (word.text.as_str(), word.start_ms, word.end_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("Cześć,", 43, 360),
+                ("z", 400, 470),
+                ("przyjemnością", 500, 1100),
+            ]
+        );
+    }
+
+    #[test]
     fn writes_ass_file() {
         let words = vec![
             TimedWord {
@@ -1043,10 +1197,6 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("focus.ass");
         let layout = KaraokeAssLayout {
-            play_res_x: 720,
-            play_res_y: 1280,
-            font_size: 42,
-            margin_v: 80,
             clip: Some((40, 900, 640, 280)),
             scroll_mode: KaraokeScrollMode::LineFocus,
             audio_end_ms: Some(5000),
@@ -1067,10 +1217,6 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("smooth.ass");
         let layout = KaraokeAssLayout {
-            play_res_x: 720,
-            play_res_y: 1280,
-            font_size: 36,
-            margin_v: 80,
             clip: Some((40, 880, 640, 320)),
             scroll_mode: KaraokeScrollMode::Smooth,
             audio_end_ms: Some(5000),
