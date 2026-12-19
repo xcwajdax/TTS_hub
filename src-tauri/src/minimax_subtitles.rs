@@ -381,7 +381,10 @@ pub fn expand_sentences_to_words(words: Vec<TimedWord>) -> Vec<TimedWord> {
             continue;
         }
         let total_chars: usize = parts.iter().map(|p| p.len()).sum::<usize>().max(1);
-        let duration = word.end_ms.saturating_sub(word.start_ms).max(parts.len() as u64 * 40);
+        let duration = word
+            .end_ms
+            .saturating_sub(word.start_ms)
+            .max(parts.len() as u64 * 40);
         let mut cursor = word.start_ms;
         for (i, part) in parts.iter().enumerate() {
             let share = part.len();
@@ -603,7 +606,11 @@ fn line_focus_events(words: &[TimedWord], layout: &KaraokeAssLayout) -> String {
             .max(start_ms + 80)
             .min(layout.audio_end_ms.unwrap_or(u64::MAX).max(start_ms + 80));
         let hold = end_ms.saturating_sub(start_ms);
-        let move_ms = if i == 0 { 0 } else { 220u64.min(hold / 4).max(80) };
+        let move_ms = if i == 0 {
+            0
+        } else {
+            220u64.min(hold / 4).max(80)
+        };
 
         for d in -(radius as i32)..=(radius as i32) {
             let idx = i as i32 + d;
@@ -702,7 +709,9 @@ fn smooth_events(words: &[TimedWord], layout: &KaraokeAssLayout) -> String {
         let y_end = y_start - scroll;
         let y1 = y_start.round() as i32;
         let y2 = y_end.round() as i32;
-        let dim_text = plain_line_text(line, !is_last, max_chars).trim_end().to_string();
+        let dim_text = plain_line_text(line, !is_last, max_chars)
+            .trim_end()
+            .to_string();
         let move_full = if scroll <= 0.5 {
             format!("\\pos({cx},{y1})")
         } else {
@@ -757,7 +766,13 @@ fn max_chars_for_width(width: u32, font_size: u32) -> usize {
 }
 
 fn clip_tag(x: u32, y: u32, w: u32, h: u32) -> String {
-    format!("\\clip({},{},{},{})", x, y, x.saturating_add(w), y.saturating_add(h))
+    format!(
+        "\\clip({},{},{},{})",
+        x,
+        y,
+        x.saturating_add(w),
+        y.saturating_add(h)
+    )
 }
 
 fn line_span(line: &[TimedWord]) -> (u64, u64) {
@@ -816,7 +831,11 @@ fn justify_gap_spaces(line: &[TimedWord], justify: bool, target_chars: usize) ->
     gaps
 }
 
-fn group_words_into_lines(words: &[TimedWord], max_chars: usize, max_words: usize) -> Vec<Vec<TimedWord>> {
+fn group_words_into_lines(
+    words: &[TimedWord],
+    max_chars: usize,
+    max_words: usize,
+) -> Vec<Vec<TimedWord>> {
     let mut lines: Vec<Vec<TimedWord>> = Vec::new();
     let mut current: Vec<TimedWord> = Vec::new();
     let mut char_count = 0usize;
@@ -855,7 +874,10 @@ fn ms_to_ass_time(ms: u64) -> String {
 }
 
 fn ass_escape(input: &str) -> String {
-    input.replace('\\', "\\\\").replace('{', "\\{").replace('}', "\\}")
+    input
+        .replace('\\', "\\\\")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
 }
 
 fn subtitle_font_name() -> &'static str {
@@ -987,7 +1009,10 @@ mod tests {
         };
         write_karaoke_ass_with_layout(&sample_words(), &path, &layout).unwrap();
         let body = std::fs::read_to_string(&path).unwrap();
-        assert!(body.contains("\\move(") || body.contains("\\pos("), "{body}");
+        assert!(
+            body.contains("\\move(") || body.contains("\\pos("),
+            "{body}"
+        );
         assert!(body.contains("\\clip("), "{body}");
         assert!(body.contains("\\kf"), "{body}");
         let _ = std::fs::remove_dir_all(dir);
@@ -1014,15 +1039,24 @@ mod tests {
         ];
         let gaps = justify_gap_spaces(&line, true, 20);
         assert_eq!(gaps.len(), 2);
-        assert_eq!(gaps.iter().sum::<usize>(), 20 - ("Ala".len() + "ma".len() + "kota".len()));
+        assert_eq!(
+            gaps.iter().sum::<usize>(),
+            20 - ("Ala".len() + "ma".len() + "kota".len())
+        );
         let plain = plain_line_text(&line, true, 20);
         assert_eq!(plain.chars().count(), 20);
     }
 
     #[test]
     fn scroll_mode_parse() {
-        assert_eq!(KaraokeScrollMode::parse("line-focus"), KaraokeScrollMode::LineFocus);
-        assert_eq!(KaraokeScrollMode::parse("smooth"), KaraokeScrollMode::Smooth);
+        assert_eq!(
+            KaraokeScrollMode::parse("line-focus"),
+            KaraokeScrollMode::LineFocus
+        );
+        assert_eq!(
+            KaraokeScrollMode::parse("smooth"),
+            KaraokeScrollMode::Smooth
+        );
         assert_eq!(KaraokeScrollMode::parse(""), KaraokeScrollMode::Classic);
     }
 }

@@ -14,12 +14,16 @@ use crate::commands::{derive_title, GenerateReq};
 use crate::db::{Generation, GenerationUsage, STATUS_CANCELLED, STATUS_DONE, STATUS_FAILED};
 use crate::google::TtsRequest;
 use crate::minimax::{
-    model_from_id, resolve_minimax_options, MinimaxClonedVoice, MinimaxClient,
+    model_from_id, resolve_minimax_options, MinimaxClient, MinimaxClonedVoice,
     MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE,
 };
-use crate::minimax_subtitles::{format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration};
+use crate::minimax_subtitles::{
+    format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration,
+};
 use crate::state::AppState;
-use crate::voicebox::{hub_phase_for_vb_status, is_allowed_pl_engine, parse_voicebox_model, VoiceBoxGenerateOutcome};
+use crate::voicebox::{
+    hub_phase_for_vb_status, is_allowed_pl_engine, parse_voicebox_model, VoiceBoxGenerateOutcome,
+};
 
 fn finalize_generation_done(
     state: &Arc<AppState>,
@@ -35,13 +39,29 @@ fn finalize_generation_done(
     if is_ephemeral {
         state
             .ephemeral
-            .finalize_done(id, file_path, format, duration_ms, generation_ms, Some(title), usage)
+            .finalize_done(
+                id,
+                file_path,
+                format,
+                duration_ms,
+                generation_ms,
+                Some(title),
+                usage,
+            )
             .ok_or_else(|| "ephemeral finalize failed".to_string())?;
         Ok(())
     } else {
         state
             .db
-            .finalize_done(id, file_path, format, duration_ms, generation_ms, Some(title), usage)
+            .finalize_done(
+                id,
+                file_path,
+                format,
+                duration_ms,
+                generation_ms,
+                Some(title),
+                usage,
+            )
             .map_err(|e| format!("{e}"))
     }
 }
@@ -195,7 +215,10 @@ impl JobQueue {
             },
         );
 
-        if let Err(e) = self.execute(&state, &app, id, &row, req, is_ephemeral).await {
+        if let Err(e) = self
+            .execute(&state, &app, id, &row, req, is_ephemeral)
+            .await
+        {
             self.finalize_failed(&state, &app, id, &e, is_ephemeral);
         }
     }
@@ -465,66 +488,66 @@ impl JobQueue {
                 .map_err(|e| format!("{e}"))?;
 
             if let Some(sub) = &audio.subtitle_bytes {
-                            let sub_path = temp_dir.join(format!("{id}_subtitles.json"));
-                            let _ = std::fs::write(&sub_path, sub);
+                let sub_path = temp_dir.join(format!("{id}_subtitles.json"));
+                let _ = std::fs::write(&sub_path, sub);
 
-                            // Subtitle granularity is opted-in via `req.subtitle_granularity`:
-                            // - "off"     → no SRT sidecar at all (JSON only).
-                            // - "phoneme" → keep raw per-token stream (karaoke-friendly).
-                            // - "word" or None (default) → merge into whole-word cues.
-                            //
-                            // We always write the JSON sidecar — it is the raw input that
-                            // downstream consumers (avatar/MP4, future re-exporters) read
-                            // from. Only the SRT format-on-disk is granular.
-                            let granularity = req
-                                .subtitle_granularity
-                                .as_deref()
-                                .map(str::trim)
-                                .map(str::to_ascii_lowercase);
-                            let write_srt = match granularity.as_deref() {
-                                Some("off") => false,
+                // Subtitle granularity is opted-in via `req.subtitle_granularity`:
+                // - "off"     → no SRT sidecar at all (JSON only).
+                // - "phoneme" → keep raw per-token stream (karaoke-friendly).
+                // - "word" or None (default) → merge into whole-word cues.
+                //
+                // We always write the JSON sidecar — it is the raw input that
+                // downstream consumers (avatar/MP4, future re-exporters) read
+                // from. Only the SRT format-on-disk is granular.
+                let granularity = req
+                    .subtitle_granularity
+                    .as_deref()
+                    .map(str::trim)
+                    .map(str::to_ascii_lowercase);
+                let write_srt = match granularity.as_deref() {
+                    Some("off") => false,
+                    _ => true,
+                };
+
+                if write_srt {
+                    // Also write a sibling .srt sidecar so the Composer UI
+                    // "Zapisz SRT" button has something to grab without going
+                    // through the JSON→SRT converter on the hot path. We
+                    // measure duration via ffprobe so per-word timings line
+                    // up with the actual audio. Any failure here is
+                    // non-fatal: the JSON sidecar is still authoritative and
+                    // `format_srt()` can be regenerated later from JSON.
+                    if let Ok(duration_ms) =
+                        crate::video_export::probe_audio_duration_ms(&written.path)
+                    {
+                        let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+                        if let Ok(words) = parsed {
+                            // Whole-word merge is the default. Phoneme mode
+                            // (or any unrecognised value besides "off")
+                            // skips merge and emits each raw sub-token verbatim.
+                            let merge_words = match granularity.as_deref() {
+                                Some("phoneme") => false,
                                 _ => true,
                             };
-
-                            if write_srt {
-                                // Also write a sibling .srt sidecar so the Composer UI
-                                // "Zapisz SRT" button has something to grab without going
-                                // through the JSON→SRT converter on the hot path. We
-                                // measure duration via ffprobe so per-word timings line
-                                // up with the actual audio. Any failure here is
-                                // non-fatal: the JSON sidecar is still authoritative and
-                                // `format_srt()` can be regenerated later from JSON.
-                                if let Ok(duration_ms) =
-                                    crate::video_export::probe_audio_duration_ms(&written.path)
-                                {
-                                    let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
-                                    if let Ok(words) = parsed {
-                                        // Whole-word merge is the default. Phoneme mode
-                                        // (or any unrecognised value besides "off")
-                                        // skips merge and emits each raw sub-token verbatim.
-                                        let merge_words = match granularity.as_deref() {
-                                            Some("phoneme") => false,
-                                            _ => true,
-                                        };
-                                        let words = if merge_words {
-                                            merge_subwords_to_words(&words)
-                                        } else {
-                                            words
-                                        };
-                                        let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
-                                        let _ = std::fs::write(&srt_path, format_srt(&words));
-                                    }
-                                }
-                            }
-
-                            // Mark the row so the UI can skip its own filesystem probe.
-                            // The flag is purely advisory — the sidecar on disk remains
-                            // the source of truth — but it powers the "Czasy słów" toggle
-                            // and the "Zapisz SRT/JSON" button enablement in history.
-                            // When granularity="off" we still flip the flag (JSON exists),
-                            // so the UI knows JSON is fetchable even when SRT is not.
-                            let _ = state.db.set_generation_has_subtitles(id, true);
+                            let words = if merge_words {
+                                merge_subwords_to_words(&words)
+                            } else {
+                                words
+                            };
+                            let srt_path = temp_dir.join(format!("{id}_subtitles.srt"));
+                            let _ = std::fs::write(&srt_path, format_srt(&words));
                         }
+                    }
+                }
+
+                // Mark the row so the UI can skip its own filesystem probe.
+                // The flag is purely advisory — the sidecar on disk remains
+                // the source of truth — but it powers the "Czasy słów" toggle
+                // and the "Zapisz SRT/JSON" button enablement in history.
+                // When granularity="off" we still flip the flag (JSON exists),
+                // so the UI knows JSON is fetchable even when SRT is not.
+                let _ = state.db.set_generation_has_subtitles(id, true);
+            }
 
             let title_src = req.summary_text.as_deref().unwrap_or(&req.text);
             let title = derive_title(title_src);
@@ -697,7 +720,9 @@ impl JobQueue {
         is_ephemeral: bool,
     ) {
         if is_ephemeral {
-            let _ = state.ephemeral.update_status(id, STATUS_FAILED, Some(error));
+            let _ = state
+                .ephemeral
+                .update_status(id, STATUS_FAILED, Some(error));
         } else {
             let _ = state.db.update_status(id, STATUS_FAILED, Some(error));
         }

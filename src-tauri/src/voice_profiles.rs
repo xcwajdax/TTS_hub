@@ -180,7 +180,8 @@ impl TtsVoiceProfile {
             sp.speaker = sp.speaker.trim().to_string();
             sp.voice = sp.voice.trim().to_string();
         }
-        self.speakers.retain(|s| !s.speaker.is_empty() && !s.voice.is_empty());
+        self.speakers
+            .retain(|s| !s.speaker.is_empty() && !s.voice.is_empty());
         if let Some(preview) = self.last_preview.as_mut() {
             *preview = preview.trim().to_string();
             if preview.is_empty() {
@@ -380,18 +381,21 @@ mod tests {
             chat_session_id: None,
             chat_role: None,
             origin: None,
-                        voice_profile_id: None,
-                        context_label: None,
-                        subtitle_granularity: None,
-                    };
+            voice_profile_id: None,
+            context_label: None,
+            subtitle_granularity: None,
+        };
 
-                    let out = apply_reroute_if_configured(&settings, req);
-                    assert_eq!(out.provider.as_deref(), Some(PROVIDER_MINIMAX));
+        let out = apply_reroute_if_configured(&settings, req);
+        assert_eq!(out.provider.as_deref(), Some(PROVIDER_MINIMAX));
         assert_eq!(out.voice, "robert_maklowicz");
         assert_eq!(out.minimax_pitch, Some(-2));
         assert_eq!(out.text, "Test.");
         assert_eq!(out.format, "mp3");
-        assert_eq!(out.voice_profile_id.as_deref(), settings.reroute_voice_profile_id.as_deref());
+        assert_eq!(
+            out.voice_profile_id.as_deref(),
+            settings.reroute_voice_profile_id.as_deref()
+        );
     }
 
     #[test]
@@ -431,9 +435,9 @@ mod tests {
             chat_role: None,
             origin: None,
             voice_profile_id: Some("segment-profile".to_string()),
-                        context_label: None,
-                        subtitle_granularity: None,
-                    };
+            context_label: None,
+            subtitle_granularity: None,
+        };
 
         let out = apply_reroute_if_configured(&settings, req);
         assert_eq!(out.voice, "Kore");
@@ -471,12 +475,11 @@ mod tests {
 
     #[test]
     fn generation_avatar_keys_from_request_json_when_no_hub_profile() {
-        let keys = generation_voice_avatar_keys(
-            PROVIDER_VOICEBOX,
-            "Marek",
-            None,
-            Some("vb-from-request"),
+        let keys =
+            generation_voice_avatar_keys(PROVIDER_VOICEBOX, "Marek", None, Some("vb-from-request"));
+        assert_eq!(
+            keys,
+            vec!["vb-from-request".to_string(), "Marek".to_string()]
         );
-        assert_eq!(keys, vec!["vb-from-request".to_string(), "Marek".to_string()]);
     }
 }

@@ -252,12 +252,12 @@ use tauri::{AppHandle, Emitter};
 
 use crate::app_settings::AppSettings;
 use crate::commands::{enqueue_request, GenerateReq};
-use crate::google::SpeakerConfig;
-use crate::voice_profiles::find_voice_profile;
 use crate::db::Generation;
+use crate::google::SpeakerConfig;
 use crate::selection_capture;
 use crate::state::AppState;
 use crate::text_filters::TextFilterPreset;
+use crate::voice_profiles::find_voice_profile;
 
 type AppArc = Arc<AppState>;
 
@@ -317,13 +317,9 @@ pub fn build_generate_req(
     let engine = saved
         .and_then(|p| p.engine.clone())
         .or_else(|| preset.engine.clone());
-    let minimax_speed = saved
-        .and_then(|p| p.minimax_speed)
-        .or(preset.minimax_speed);
+    let minimax_speed = saved.and_then(|p| p.minimax_speed).or(preset.minimax_speed);
     let minimax_vol = saved.and_then(|p| p.minimax_vol).or(preset.minimax_vol);
-    let minimax_pitch = saved
-        .and_then(|p| p.minimax_pitch)
-        .or(preset.minimax_pitch);
+    let minimax_pitch = saved.and_then(|p| p.minimax_pitch).or(preset.minimax_pitch);
     let personality = saved.and_then(|p| p.personality_enabled);
 
     let multi_speaker = saved.and_then(|p| {
@@ -371,17 +367,17 @@ pub fn build_generate_req(
         // Desktop UI does not currently set an origin block.
         origin: None,
         // === voice-profile attribution (2026-06-09) ===
-                // Quick hotkey path uses the preset's optional `voice_profile_id`
-                // so history items carry the badge back to the saved profile.
-                voice_profile_id: preset.voice_profile_id.clone(),
-                context_label: None,
-                // === subtitle granularity (2026-09-09) ===
-                // Quick hotkeys don't surface granularity controls in the desktop
-                // UI. Default to None (=> "word" merge) to preserve the existing
-                // behaviour for already-bookmarked shortcuts.
-                subtitle_granularity: None,
-            }
-        }
+        // Quick hotkey path uses the preset's optional `voice_profile_id`
+        // so history items carry the badge back to the saved profile.
+        voice_profile_id: preset.voice_profile_id.clone(),
+        context_label: None,
+        // === subtitle granularity (2026-09-09) ===
+        // Quick hotkeys don't surface granularity controls in the desktop
+        // UI. Default to None (=> "word" merge) to preserve the existing
+        // behaviour for already-bookmarked shortcuts.
+        subtitle_granularity: None,
+    }
+}
 
 fn resolve_filter_preset(
     settings: &AppSettings,

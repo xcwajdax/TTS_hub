@@ -6,14 +6,14 @@ use uuid::Uuid;
 use crate::app_settings::AppSettings;
 use crate::config::Config;
 use crate::db::Db;
-use crate::google::GoogleTts;
 use crate::ephemeral::EphemeralStore;
+use crate::google::GoogleTts;
 use crate::job_queue::JobQueue;
-use crate::roleplay::queue::RoleplayQueue;
+use crate::minimax::MinimaxClient;
 use crate::paths::AppPaths;
 use crate::plugins::soundboard::{soundboard_settings_path, SoundboardSettings};
 use crate::plugins::state::PluginsState;
-use crate::minimax::MinimaxClient;
+use crate::roleplay::queue::RoleplayQueue;
 use crate::voicebox::VoiceBoxClient;
 use crate::voicebox_server::{VoiceboxLogBuffer, VoiceboxServerProcess};
 
@@ -101,11 +101,17 @@ impl AppState {
         };
         state.persist_settings()?;
         {
-            let sb = state.soundboard.read().map_err(|e| anyhow::anyhow!("{e}"))?;
+            let sb = state
+                .soundboard
+                .read()
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             state.persist_soundboard(&sb)?;
         }
         {
-            let ps = state.plugins_state.read().map_err(|e| anyhow::anyhow!("{e}"))?;
+            let ps = state
+                .plugins_state
+                .read()
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             state.persist_plugins_state(&ps)?;
         }
         Ok(state)
@@ -162,9 +168,7 @@ impl AppState {
             .read()
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .temp_history_max;
-        let removed = self
-            .db
-            .enforce_temp_retention(max, &self.session_id)?;
+        let removed = self.db.enforce_temp_retention(max, &self.session_id)?;
         for p in removed {
             if !p.is_empty() {
                 let _ = std::fs::remove_file(&p);

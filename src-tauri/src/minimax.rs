@@ -4,9 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::client::IntoClientRequest,
-    tungstenite::Message,
+    connect_async, tungstenite::client::IntoClientRequest, tungstenite::Message,
 };
 
 pub use crate::minimax_options::{
@@ -236,10 +234,7 @@ impl MinimaxClient {
     }
 
     fn current_api_key(&self) -> String {
-        self.api_key
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.api_key.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn is_configured(&self) -> bool {
@@ -389,7 +384,12 @@ impl MinimaxClient {
     }
 
     fn system_voice_display_name(v: &SystemVoiceApi) -> String {
-        if let Some(name) = v.voice_name.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(name) = v
+            .voice_name
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
             return name.to_string();
         }
         v.voice_id.clone()
@@ -419,12 +419,17 @@ impl MinimaxClient {
             return chrono::Utc::now().timestamp();
         };
         if let Ok(dt) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-            return dt.and_hms_opt(0, 0, 0).map(|t| t.and_utc().timestamp()).unwrap_or_else(|| chrono::Utc::now().timestamp());
+            return dt
+                .and_hms_opt(0, 0, 0)
+                .map(|t| t.and_utc().timestamp())
+                .unwrap_or_else(|| chrono::Utc::now().timestamp());
         }
         chrono::Utc::now().timestamp()
     }
 
-    pub fn map_api_voices(resp: GetVoiceResponse) -> (Vec<MinimaxPresetVoice>, Vec<MinimaxClonedVoice>) {
+    pub fn map_api_voices(
+        resp: GetVoiceResponse,
+    ) -> (Vec<MinimaxPresetVoice>, Vec<MinimaxClonedVoice>) {
         let mut presets: Vec<MinimaxPresetVoice> = resp
             .system_voice
             .into_iter()
@@ -449,8 +454,8 @@ impl MinimaxClient {
 
         let mut cloned: Vec<MinimaxClonedVoice> = Vec::new();
         for v in resp.voice_cloning {
-            let name = Self::description_snippet(&v.description)
-                .unwrap_or_else(|| v.voice_id.clone());
+            let name =
+                Self::description_snippet(&v.description).unwrap_or_else(|| v.voice_id.clone());
             cloned.push(MinimaxClonedVoice {
                 voice_id: v.voice_id,
                 name,
@@ -480,7 +485,10 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(GET_VOICE_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .header("Content-Type", "application/json")
             .json(&serde_json::json!({ "voice_type": voice_type }))
             .send()
@@ -522,7 +530,13 @@ impl MinimaxClient {
         Ok(cloned.iter().any(|v| v.voice_id == id))
     }
 
-    pub async fn sync_voices_from_api(&self) -> Result<(Vec<MinimaxPresetVoice>, Vec<MinimaxClonedVoice>, MinimaxSyncVoicesResult)> {
+    pub async fn sync_voices_from_api(
+        &self,
+    ) -> Result<(
+        Vec<MinimaxPresetVoice>,
+        Vec<MinimaxClonedVoice>,
+        MinimaxSyncVoicesResult,
+    )> {
         let resp = self.fetch_voices("all").await?;
         let system_count = resp.system_voice.len();
         let cloning_count = resp.voice_cloning.len();
@@ -572,7 +586,9 @@ impl MinimaxClient {
         let mut request = WS_URL.into_client_request().context("ws request")?;
         request.headers_mut().insert(
             "Authorization",
-            format!("Bearer {}", api_key).parse().context("auth header")?,
+            format!("Bearer {}", api_key)
+                .parse()
+                .context("auth header")?,
         );
         let (ws, _) = connect_async(request)
             .await
@@ -601,12 +617,7 @@ impl MinimaxClient {
 
         if options.needs_http_transport() || options.output_format == MinimaxOutputFormat::Url {
             return self
-                .generate_audio_http_resolved(
-                    params.model,
-                    params.text,
-                    params.voice_id,
-                    &options,
-                )
+                .generate_audio_http_resolved(params.model, params.text, params.voice_id, &options)
                 .await;
         }
 
@@ -624,12 +635,12 @@ impl MinimaxClient {
         let format = normalize_api_format(&options.audio.format);
 
         let mut request = WS_URL.into_client_request().context("ws request")?;
-        request
-            .headers_mut()
-            .insert(
-                "Authorization",
-                format!("Bearer {}", self.current_api_key()).parse().context("auth header")?,
-            );
+        request.headers_mut().insert(
+            "Authorization",
+            format!("Bearer {}", self.current_api_key())
+                .parse()
+                .context("auth header")?,
+        );
 
         let (ws, _) = connect_async(request)
             .await
@@ -702,7 +713,10 @@ impl MinimaxClient {
 
             if let Some(event) = response.get("event").and_then(|v| v.as_str()) {
                 if event == "task_failed" {
-                    return Err(anyhow!("Minimax task failed: {}", minimax_error_message(&response)));
+                    return Err(anyhow!(
+                        "Minimax task failed: {}",
+                        minimax_error_message(&response)
+                    ));
                 }
                 if event == "task_finished" {
                     break;
@@ -800,7 +814,10 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(url)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .header("Content-Type", "application/json")
             .json(&serde_json::Value::Object(body))
             .send()
@@ -816,8 +833,7 @@ impl MinimaxClient {
                 .await;
         }
 
-        let parsed: serde_json::Value =
-            serde_json::from_str(&raw).context("t2a http json")?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).context("t2a http json")?;
         if !status.is_success() {
             return Err(anyhow!("Minimax HTTP T2A failed ({status}): {parsed}"));
         }
@@ -829,7 +845,10 @@ impl MinimaxClient {
         response: &serde_json::Value,
         options: &MinimaxSynthesisOptions,
     ) -> Result<MinimaxAudio> {
-        if let Some(code) = response.pointer("/base_resp/status_code").and_then(|v| v.as_i64()) {
+        if let Some(code) = response
+            .pointer("/base_resp/status_code")
+            .and_then(|v| v.as_i64())
+        {
             if code != 0 {
                 return Err(anyhow!(
                     "Minimax HTTP error ({code}): {}",
@@ -883,7 +902,10 @@ impl MinimaxClient {
             }
             let chunk: serde_json::Value =
                 serde_json::from_str(json_str).unwrap_or(serde_json::Value::Null);
-            if let Some(code) = chunk.pointer("/base_resp/status_code").and_then(|v| v.as_i64()) {
+            if let Some(code) = chunk
+                .pointer("/base_resp/status_code")
+                .and_then(|v| v.as_i64())
+            {
                 if code != 0 {
                     return Err(anyhow!(
                         "Minimax HTTP stream error ({code}): {}",
@@ -942,12 +964,7 @@ impl MinimaxClient {
     }
 
     async fn download_url_bytes(&self, url: &str) -> Result<Vec<u8>> {
-        let resp = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .context("download url")?;
+        let resp = self.http.get(url).send().await.context("download url")?;
         if !resp.status().is_success() {
             return Err(anyhow!("download failed ({})", resp.status()));
         }
@@ -984,14 +1001,20 @@ impl MinimaxClient {
             let resp = self
                 .http
                 .post(url)
-                .header("Authorization", format!("Bearer {}", self.current_api_key()))
+                .header(
+                    "Authorization",
+                    format!("Bearer {}", self.current_api_key()),
+                )
                 .header("Content-Type", "application/json")
                 .json(&serde_json::Value::Object(body))
                 .send()
                 .await
                 .context("t2a http url request")?;
             let parsed: serde_json::Value = resp.json().await.context("t2a url json")?;
-            if let Some(code) = parsed.pointer("/base_resp/status_code").and_then(|v| v.as_i64()) {
+            if let Some(code) = parsed
+                .pointer("/base_resp/status_code")
+                .and_then(|v| v.as_i64())
+            {
                 if code != 0 {
                     return Err(anyhow!(
                         "Minimax HTTP error ({code}): {}",
@@ -1042,7 +1065,10 @@ impl MinimaxClient {
             let resp = self
                 .http
                 .post(url)
-                .header("Authorization", format!("Bearer {}", self.current_api_key()))
+                .header(
+                    "Authorization",
+                    format!("Bearer {}", self.current_api_key()),
+                )
                 .header("Content-Type", "application/json")
                 .json(&serde_json::Value::Object(body))
                 .send()
@@ -1129,14 +1155,20 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(T2A_ASYNC_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .header("Content-Type", "application/json")
             .json(&serde_json::Value::Object(body))
             .send()
             .await
             .context("async create")?;
         let parsed: serde_json::Value = resp.json().await.context("async create json")?;
-        if let Some(code) = parsed.pointer("/base_resp/status_code").and_then(|v| v.as_i64()) {
+        if let Some(code) = parsed
+            .pointer("/base_resp/status_code")
+            .and_then(|v| v.as_i64())
+        {
             if code != 0 {
                 return Err(anyhow!(
                     "MiniMax async create error ({code}): {}",
@@ -1158,7 +1190,10 @@ impl MinimaxClient {
         let resp = self
             .http
             .get(T2A_ASYNC_QUERY_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .query(&[("task_id", task_id)])
             .send()
             .await
@@ -1176,7 +1211,10 @@ impl MinimaxClient {
         let resp = self
             .http
             .get(FILE_RETRIEVE_CONTENT_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .query(&[("file_id", file_id.to_string())])
             .send()
             .await
@@ -1185,7 +1223,10 @@ impl MinimaxClient {
             let meta = self
                 .http
                 .get(FILE_RETRIEVE_URL)
-                .header("Authorization", format!("Bearer {}", self.current_api_key()))
+                .header(
+                    "Authorization",
+                    format!("Bearer {}", self.current_api_key()),
+                )
                 .query(&[("file_id", file_id.to_string())])
                 .send()
                 .await
@@ -1230,7 +1271,10 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(UPLOAD_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .multipart(form)
             .send()
             .await
@@ -1283,7 +1327,10 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(CLONE_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .header("Content-Type", "application/json")
             .json(&payload)
             .send()
@@ -1328,14 +1375,20 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(VOICE_DESIGN_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .header("Content-Type", "application/json")
             .json(&payload)
             .send()
             .await
             .context("voice design request")?;
         let body: serde_json::Value = resp.json().await.context("voice design json")?;
-        if let Some(code) = body.pointer("/base_resp/status_code").and_then(|v| v.as_i64()) {
+        if let Some(code) = body
+            .pointer("/base_resp/status_code")
+            .and_then(|v| v.as_i64())
+        {
             if code != 0 {
                 return Err(anyhow!(
                     "Minimax voice_design error ({code}): {}",
@@ -1369,14 +1422,20 @@ impl MinimaxClient {
         let resp = self
             .http
             .post(DELETE_VOICE_URL)
-            .header("Authorization", format!("Bearer {}", self.current_api_key()))
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.current_api_key()),
+            )
             .header("Content-Type", "application/json")
             .json(&serde_json::json!({ "voice_id": voice_id }))
             .send()
             .await
             .context("delete voice request")?;
         let body: serde_json::Value = resp.json().await.context("delete voice json")?;
-        if let Some(code) = body.pointer("/base_resp/status_code").and_then(|v| v.as_i64()) {
+        if let Some(code) = body
+            .pointer("/base_resp/status_code")
+            .and_then(|v| v.as_i64())
+        {
             if code != 0 {
                 return Err(anyhow!(
                     "Minimax delete_voice error ({code}): {}",
@@ -1419,9 +1478,7 @@ async fn recv_json(
 }
 
 pub fn model_from_id(model: &str) -> &str {
-    model
-        .strip_prefix("minimax:")
-        .unwrap_or(model)
+    model.strip_prefix("minimax:").unwrap_or(model)
 }
 
 pub fn resolve_minimax_options(
@@ -1436,7 +1493,8 @@ pub fn resolve_minimax_options(
     let mut opts = req_options
         .or_else(|| settings_default.cloned())
         .unwrap_or_default();
-    if !had_req_options && (legacy_speed.is_some() || legacy_vol.is_some() || legacy_pitch.is_some())
+    if !had_req_options
+        && (legacy_speed.is_some() || legacy_vol.is_some() || legacy_pitch.is_some())
     {
         let legacy = MinimaxSynthesisOptions::merge_legacy(legacy_speed, legacy_vol, legacy_pitch);
         opts.voice.speed = legacy.voice.speed;

@@ -197,10 +197,9 @@ impl RoleplayQueue {
                 }
             };
             if pending.is_empty() {
-                let _ = state.db.roleplay_update_project_status(
-                    project_id,
-                    PROJECT_STATUS_STUDIO,
-                );
+                let _ = state
+                    .db
+                    .roleplay_update_project_status(project_id, PROJECT_STATUS_STUDIO);
                 let _ = app.emit(
                     "roleplay:queue:done",
                     RoleplayQueueEvent {
@@ -257,7 +256,10 @@ impl RoleplayQueue {
 
         let req = build_generate_req_from_profile(&profile, &seg.text, &format);
         seg.status = SEG_STATUS_QUEUED.to_string();
-        state.db.roleplay_update_segment(&seg).map_err(|e| e.to_string())?;
+        state
+            .db
+            .roleplay_update_segment(&seg)
+            .map_err(|e| e.to_string())?;
 
         let _ = app.emit(
             "roleplay:segment:phase",
@@ -273,7 +275,10 @@ impl RoleplayQueue {
         let gen = enqueue_request(&state, req).map_err(|e| e.to_string())?;
         seg.generation_id = Some(gen.id.clone());
         seg.status = SEG_STATUS_GENERATING.to_string();
-        state.db.roleplay_update_segment(&seg).map_err(|e| e.to_string())?;
+        state
+            .db
+            .roleplay_update_segment(&seg)
+            .map_err(|e| e.to_string())?;
 
         {
             let mut runners = self.runners.lock().unwrap();
@@ -295,7 +300,9 @@ impl RoleplayQueue {
                         break Ok(());
                     }
                     if ev.status == STATUS_FAILED {
-                        break Err(ev.error.unwrap_or_else(|| "generacja nie powiodła się".into()));
+                        break Err(ev
+                            .error
+                            .unwrap_or_else(|| "generacja nie powiodła się".into()));
                     }
                 }
                 Ok(_) => continue,
@@ -310,7 +317,7 @@ impl RoleplayQueue {
                     .get(&gen.id)
                     .map_err(|e| e.to_string())?
                     .unwrap_or_else(|| gen.clone());
-        self.on_segment_done(&state, &app, project_id, &mut seg, &fresh_gen)
+                self.on_segment_done(&state, &app, project_id, &mut seg, &fresh_gen)
                     .await?;
             }
             Err(err_msg) => {
@@ -331,7 +338,10 @@ impl RoleplayQueue {
     ) -> Result<(), String> {
         seg.status = SEG_STATUS_DONE.to_string();
         seg.error = None;
-        state.db.roleplay_update_segment(seg).map_err(|e| e.to_string())?;
+        state
+            .db
+            .roleplay_update_segment(seg)
+            .map_err(|e| e.to_string())?;
 
         if let Ok(Some(project)) = state.db.roleplay_get_project(project_id) {
             let timeline = rebuild_timeline_from_done_segments(
@@ -386,18 +396,22 @@ impl RoleplayQueue {
             seg.status = SEG_STATUS_PENDING.to_string();
             seg.generation_id = None;
             seg.error = Some(err_msg.to_string());
-            state.db.roleplay_update_segment(seg).map_err(|e| e.to_string())?;
+            state
+                .db
+                .roleplay_update_segment(seg)
+                .map_err(|e| e.to_string())?;
             let backoff = Duration::from_secs(2u64.pow(seg.retry_count as u32));
             tokio::time::sleep(backoff).await;
-            let _ = self.tx.send((
-                state.clone(),
-                project_id.to_string(),
-                Some(seg.id.clone()),
-            ));
+            let _ = self
+                .tx
+                .send((state.clone(), project_id.to_string(), Some(seg.id.clone())));
         } else {
             seg.status = SEG_STATUS_FAILED.to_string();
             seg.error = Some(err_msg.to_string());
-            state.db.roleplay_update_segment(seg).map_err(|e| e.to_string())?;
+            state
+                .db
+                .roleplay_update_segment(seg)
+                .map_err(|e| e.to_string())?;
             let _ = app.emit(
                 "roleplay:segment:error",
                 RoleplaySegmentEvent {
@@ -555,9 +569,7 @@ fn rebuild_timeline_from_done_segments(
             gain_db: prev.map(|p| p.gain_db).unwrap_or(0.0),
             fade_in_sec: prev.map(|p| p.fade_in_sec).unwrap_or(0.0),
             fade_out_sec: prev.map(|p| p.fade_out_sec).unwrap_or(0.02),
-            gain_envelope: prev
-                .map(|p| p.gain_envelope.clone())
-                .unwrap_or_default(),
+            gain_envelope: prev.map(|p| p.gain_envelope.clone()).unwrap_or_default(),
         });
 
         cursor += duration_sec;
@@ -606,4 +618,3 @@ fn probe_wav_duration_sec(file_path: &str) -> Option<f64> {
     }
     None
 }
-

@@ -9,8 +9,12 @@ use crate::commands::derive_title;
 use crate::fast_work::config::{FastWorkGeneration, FastWorkSettingsView};
 use crate::fast_work::shortcuts;
 use crate::fast_work::state::FastWorkArc;
-use crate::minimax::{model_from_id, resolve_minimax_options, MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE};
-use crate::minimax_subtitles::{format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration};
+use crate::minimax::{
+    model_from_id, resolve_minimax_options, MinimaxGenerateParams, DEFAULT_MINIMAX_LANGUAGE,
+};
+use crate::minimax_subtitles::{
+    format_srt, merge_subwords_to_words, parse_minimax_subtitles_with_duration,
+};
 use crate::portable_paths::timestamp_folder_name;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -58,7 +62,11 @@ async fn generate_text_inner(
 ) -> Result<FastWorkGeneration, String> {
     let (profile, save_format, _api_key) = {
         let cfg = state.config.read().map_err(err)?;
-        (cfg.profile.clone(), cfg.save_format.clone(), cfg.minimax_api_key.clone())
+        (
+            cfg.profile.clone(),
+            cfg.save_format.clone(),
+            cfg.minimax_api_key.clone(),
+        )
     };
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -96,10 +104,14 @@ async fn generate_text_inner(
         profile.minimax_speed,
         profile.minimax_vol,
         profile.minimax_pitch,
-        profile.language.as_deref().or(Some(DEFAULT_MINIMAX_LANGUAGE)),
+        profile
+            .language
+            .as_deref()
+            .or(Some(DEFAULT_MINIMAX_LANGUAGE)),
     );
 
-    let fmt = AudioFormat::from_str(&save_format).ok_or_else(|| "Nieznany format audio.".to_string())?;
+    let fmt =
+        AudioFormat::from_str(&save_format).ok_or_else(|| "Nieznany format audio.".to_string())?;
 
     let audio = match state
         .minimax
@@ -118,31 +130,30 @@ async fn generate_text_inner(
 
     let output_dir = state.output_dir.read().map_err(err)?.clone();
     let source_fmt = AudioFormat::from_str(&audio.format).unwrap_or(AudioFormat::Mp3);
-    let written = match write_downloaded_audio(&audio.bytes, source_fmt, &output_dir, &file_stem, fmt) {
+    let written =
+        match write_downloaded_audio(&audio.bytes, source_fmt, &output_dir, &file_stem, fmt) {
             Ok(w) => w,
             Err(e) => return fail_generation(state, &id, &e.to_string()),
         };
 
-        if let Some(sub) = &audio.subtitle_bytes {
-                    let sub_path = output_dir.join(format!("{file_stem}_subtitles.json"));
-                    let _ = std::fs::write(&sub_path, sub);
-                    if let Ok(duration_ms) =
-                        crate::video_export::probe_audio_duration_ms(&written.path)
-                    {
-                        let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
-                        if let Ok(words) = parsed {
-                            // Merge per-phoneme tokens into whole-word cues (see job_queue.rs).
-                            let words = merge_subwords_to_words(&words);
-                            let srt_path = output_dir.join(format!("{file_stem}_subtitles.srt"));
-                            let _ = std::fs::write(&srt_path, format_srt(&words));
-                        }
-                    }
-                    // NOTE: fast_work does not persist generations past the session
-                    // (session_history lives in a RwLock<Vec>, not in SQLite), so we
-                    // intentionally skip set_generation_has_subtitles here. The UI
-                    // does not read fast_work outputs into the Composer "Czasy słów"
-                    // modal either — only the file on disk matters.
-                }
+    if let Some(sub) = &audio.subtitle_bytes {
+        let sub_path = output_dir.join(format!("{file_stem}_subtitles.json"));
+        let _ = std::fs::write(&sub_path, sub);
+        if let Ok(duration_ms) = crate::video_export::probe_audio_duration_ms(&written.path) {
+            let parsed = parse_minimax_subtitles_with_duration(sub, Some(duration_ms));
+            if let Ok(words) = parsed {
+                // Merge per-phoneme tokens into whole-word cues (see job_queue.rs).
+                let words = merge_subwords_to_words(&words);
+                let srt_path = output_dir.join(format!("{file_stem}_subtitles.srt"));
+                let _ = std::fs::write(&srt_path, format_srt(&words));
+            }
+        }
+        // NOTE: fast_work does not persist generations past the session
+        // (session_history lives in a RwLock<Vec>, not in SQLite), so we
+        // intentionally skip set_generation_has_subtitles here. The UI
+        // does not read fast_work outputs into the Composer "Czasy słów"
+        // modal either — only the file on disk matters.
+    }
 
     let file_path = written.path.to_string_lossy().to_string();
     let done = FastWorkGeneration {
@@ -167,7 +178,11 @@ async fn generate_text_inner(
     Ok(done)
 }
 
-fn fail_generation(state: &FastWorkArc, id: &str, message: &str) -> Result<FastWorkGeneration, String> {
+fn fail_generation(
+    state: &FastWorkArc,
+    id: &str,
+    message: &str,
+) -> Result<FastWorkGeneration, String> {
     {
         let mut hist = state.session_history.write().map_err(err)?;
         if let Some(row) = hist.iter_mut().find(|g| g.id == id) {
@@ -216,7 +231,9 @@ pub fn fast_work_list_session_history(state: State<'_, FastWorkArc>) -> Vec<Fast
 }
 
 #[tauri::command]
-pub fn fast_work_get_settings(state: State<'_, FastWorkArc>) -> Result<FastWorkSettingsView, String> {
+pub fn fast_work_get_settings(
+    state: State<'_, FastWorkArc>,
+) -> Result<FastWorkSettingsView, String> {
     let cfg = state.config.read().map_err(err)?;
     let output_dir = state.output_dir.read().map_err(err)?;
     Ok(FastWorkSettingsView {
@@ -322,8 +339,7 @@ async fn pick_folder_dialog(app: &AppHandle) -> Result<Option<String>, String> {
         .pick_folder(move |f| {
             let _ = tx.send(f.map(|p| p.to_string()));
         });
-    rx.await
-        .map_err(|_| "dialog cancelled".to_string())
+    rx.await.map_err(|_| "dialog cancelled".to_string())
 }
 
 fn open_in_explorer(path: &std::path::Path) -> Result<(), String> {
@@ -344,11 +360,7 @@ fn open_in_explorer(path: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(if path.is_file() {
-                "-R"
-            } else {
-                ""
-            })
+            .arg(if path.is_file() { "-R" } else { "" })
             .arg(path)
             .spawn()
             .map_err(|e| format!("open: {e}"))?;

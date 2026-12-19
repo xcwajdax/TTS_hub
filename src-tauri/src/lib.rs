@@ -1,54 +1,54 @@
 mod app_settings;
-mod global_shortcuts;
-mod plugins;
-mod avatars;
 mod audio;
+mod audio_output_devices;
+mod avatars;
+mod chat;
 mod commands;
 mod config;
 mod cursor_integration;
-mod editor_quick_gen;
 mod db;
+mod editor_quick_gen;
 mod ephemeral;
+mod fast_work;
+mod fast_work_export;
+mod global_shortcuts;
 mod google;
 mod http_api;
 mod job_queue;
+mod local_storage;
 mod menu;
-mod paths;
-mod quick_hotkeys;
-mod quick_setup_window;
-mod selection_capture;
-mod skins;
-mod playback_toast_window;
-mod toast_window;
-mod state;
-mod text_filters;
-mod voice_samples;
 mod minimax;
 mod minimax_options;
+mod minimax_subtitles;
+mod paths;
+mod playback_toast_window;
+mod plugins;
+mod portable_paths;
+mod quick_hotkeys;
+mod quick_setup_window;
+mod roleplay;
+mod selection_capture;
+mod skins;
+mod state;
+mod text_filters;
+mod toast_window;
+mod updater;
+mod usage;
+mod video_commands;
+mod video_export;
+mod video_library;
+mod video_template;
 mod voice_pack;
 mod voice_profiles;
+mod voice_samples;
 mod voicebox;
 mod voicebox_server;
-mod roleplay;
-mod chat;
-mod local_storage;
-mod audio_output_devices;
 mod webview_media_permissions;
-mod usage;
-mod minimax_subtitles;
-mod video_export;
-mod video_template;
-mod video_library;
-mod video_commands;
-mod portable_paths;
-mod fast_work;
-mod fast_work_export;
-mod updater;
 
 use std::sync::Arc;
 
-use tauri::Manager;
 use tauri::Emitter;
+use tauri::Manager;
 use tauri::RunEvent;
 
 pub fn run() {
@@ -305,7 +305,11 @@ fn run_full() {
                 let import_handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-                    match voice_pack::import_and_persist_profile_from_url(&import_state, &import_url).await
+                    match voice_pack::import_and_persist_profile_from_url(
+                        &import_state,
+                        &import_url,
+                    )
+                    .await
                     {
                         Ok(profile) => {
                             let _ = import_handle.emit("voice-pack:imported", &profile);
@@ -321,7 +325,9 @@ fn run_full() {
                 let conn = app_state.db.conn();
                 let max_age_ms = 7 * 24 * 3600 * 1000_i64;
                 match chat::db::cleanup_unsaved_older_than(&conn, max_age_ms) {
-                    Ok(n) if n > 0 => log::info!("chat cleanup on startup: deleted {n} unsaved sessions"),
+                    Ok(n) if n > 0 => {
+                        log::info!("chat cleanup on startup: deleted {n} unsaved sessions")
+                    }
                     Ok(_) => {}
                     Err(e) => log::warn!("chat cleanup on startup error: {e:#}"),
                 }

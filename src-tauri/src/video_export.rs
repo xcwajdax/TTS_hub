@@ -7,8 +7,9 @@ use serde::Serialize;
 
 use crate::audio::ensure_ffmpeg;
 use crate::minimax_subtitles::{
-    estimate_word_timings_from_text, expand_sentences_to_words, parse_minimax_subtitles_with_duration,
-    write_karaoke_ass_with_layout, KaraokeAssLayout, KaraokeScrollMode, TimedWord,
+    estimate_word_timings_from_text, expand_sentences_to_words,
+    parse_minimax_subtitles_with_duration, write_karaoke_ass_with_layout, KaraokeAssLayout,
+    KaraokeScrollMode, TimedWord,
 };
 use crate::video_template::{VideoLayer, VideoRect, VideoTemplate};
 
@@ -385,20 +386,21 @@ pub fn apply_template_to_opts(
                 italic,
                 ..
             } => {
-                opts.decorative_layers.push(DecorativeLayerSpec::CustomText {
-                    rect: *rect,
-                    text: text.clone(),
-                    font_name: font_name.clone(),
-                    font_size: *font_size,
-                    color: color.clone(),
-                    background: *background,
-                    background_color: background_color.clone(),
-                    background_opacity: *background_opacity,
-                    align: align.clone(),
-                    vertical_align: vertical_align.clone(),
-                    bold: *bold,
-                    italic: *italic,
-                });
+                opts.decorative_layers
+                    .push(DecorativeLayerSpec::CustomText {
+                        rect: *rect,
+                        text: text.clone(),
+                        font_name: font_name.clone(),
+                        font_size: *font_size,
+                        color: color.clone(),
+                        background: *background,
+                        background_color: background_color.clone(),
+                        background_opacity: *background_opacity,
+                        align: align.clone(),
+                        vertical_align: vertical_align.clone(),
+                        bold: *bold,
+                        italic: *italic,
+                    });
             }
             VideoLayer::VideoLoop {
                 visible: true,
@@ -431,7 +433,10 @@ pub fn apply_template_to_opts(
         }
     }
 
-    if let Some(VideoLayer::Footer { template: footer_tpl, .. }) = template
+    if let Some(VideoLayer::Footer {
+        template: footer_tpl,
+        ..
+    }) = template
         .layers
         .iter()
         .find(|l| matches!(l, VideoLayer::Footer { visible: true, .. }))
@@ -514,9 +519,7 @@ fn background_source_filter(
     angle: u32,
     duration_secs: Option<&str>,
 ) -> String {
-    let dur = duration_secs
-        .map(|d| format!(":d={d}"))
-        .unwrap_or_default();
+    let dur = duration_secs.map(|d| format!(":d={d}")).unwrap_or_default();
     if let Some(to) = color_to.filter(|_| uses_gradient_bg(kind, color_to)) {
         let (r0, g0, b0) = parse_rgb(color);
         let (r1, g1, b1) = parse_rgb(to);
@@ -579,7 +582,9 @@ fn build_cover_base_with_bg(
             r.x, r.y
         )
     } else {
-        let cover_max = COVER_MAX_KARAOKE.min(w.saturating_sub(80)).min(h.saturating_sub(220));
+        let cover_max = COVER_MAX_KARAOKE
+            .min(w.saturating_sub(80))
+            .min(h.saturating_sub(220));
         let scale = cover_scale_filter(object_fit, cover_max, cover_max);
         format!(
             "{vbase};\
@@ -659,13 +664,8 @@ pub fn export_still_video_with_audio(
     };
     emit_progress(opts, "render", 0.05, "Przygotowuję napisy…");
 
-    let (filter, out_label, extra_inputs) = build_render_filter(
-        w,
-        h,
-        karaoke.as_deref(),
-        opts,
-        duration_secs.as_deref(),
-    );
+    let (filter, out_label, extra_inputs) =
+        build_render_filter(w, h, karaoke.as_deref(), opts, duration_secs.as_deref());
 
     if let Some(logo) = opts.watermark_logo.as_ref().filter(|p| p.is_file()) {
         return export_with_logo_overlay(
@@ -767,9 +767,8 @@ fn append_decorative_layers(
             DecorativeLayerSpec::CustomText { .. } => {
                 step += 1;
                 let next = format!("vtext{step}");
-                let (font, _) = default_drawtext_font().unwrap_or_else(|| {
-                    ("Arial".to_string(), false)
-                });
+                let (font, _) =
+                    default_drawtext_font().unwrap_or_else(|| ("Arial".to_string(), false));
                 let filter = custom_text_drawtext_filter(spec, &font);
                 chain.push_str(&format!(";[{last}]{filter}[{next}]"));
                 *last = next;
@@ -900,10 +899,7 @@ fn build_render_filter(
     );
 
     if let Some(ass_path) = ass {
-        chain.push_str(&format!(
-            ";[{last}]{}[vsubs]",
-            ass_filter(ass_path)
-        ));
+        chain.push_str(&format!(";[{last}]{}[vsubs]", ass_filter(ass_path)));
         last = "vsubs".to_string();
     } else if let Some((font, _bold)) = default_drawtext_font() {
         let title_filters = static_title_drawtext_filters(&opts.title_lines, h, &font);
@@ -917,7 +913,14 @@ fn build_render_filter(
         if let Some(footer) = opts.footer_line.as_deref().filter(|s| !s.is_empty()) {
             chain.push_str(&format!(
                 ";[{last}]{}[vfoot]",
-                footer_drawtext_filter(footer, h, &font, opts.footer_rect.as_ref(), opts.footer_font_size, &opts.footer_align)
+                footer_drawtext_filter(
+                    footer,
+                    h,
+                    &font,
+                    opts.footer_rect.as_ref(),
+                    opts.footer_font_size,
+                    &opts.footer_align
+                )
             ));
             last = "vfoot".to_string();
         }
@@ -1022,7 +1025,10 @@ fn normalize_hex_color(input: &str, fallback: &str) -> String {
     if s.is_empty() {
         return fallback.to_string();
     }
-    s = s.trim_start_matches('#').trim_start_matches("0x").trim_start_matches("0X");
+    s = s
+        .trim_start_matches('#')
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
     if s.len() >= 6 && s.is_ascii() && s[..6].chars().all(|c| c.is_ascii_hexdigit()) {
         return format!("0x{}", &s[..6]);
     }
@@ -1217,7 +1223,10 @@ fn emit_progress_with_eta(
     }
 }
 
-fn resolve_karaoke_words(opts: &ShareVideoExportOptions, audio_duration_ms: u64) -> Option<Vec<TimedWord>> {
+fn resolve_karaoke_words(
+    opts: &ShareVideoExportOptions,
+    audio_duration_ms: u64,
+) -> Option<Vec<TimedWord>> {
     if let Some(json_path) = opts.subtitle_json.as_ref().filter(|p| p.is_file()) {
         if let Ok(bytes) = std::fs::read(json_path) {
             if let Ok(words) =
@@ -1306,7 +1315,9 @@ fn export_with_logo_overlay(
         .arg("1:a");
     push_mp4_encode_args(&mut cmd, duration_secs);
     cmd.arg(dest).stderr(Stdio::piped());
-    let child = cmd.spawn().context("spawn ffmpeg for mp4 export with logo")?;
+    let child = cmd
+        .spawn()
+        .context("spawn ffmpeg for mp4 export with logo")?;
 
     wait_ffmpeg_with_progress(child, probe_audio_duration_ms(audio).unwrap_or(0), opts)
 }
@@ -1352,11 +1363,7 @@ fn run_ffmpeg_render(
     cmd.arg(dest).stderr(Stdio::piped());
     let child = cmd.spawn().context("spawn ffmpeg for mp4 export")?;
 
-    let res = wait_ffmpeg_with_progress(
-        child,
-        probe_audio_duration_ms(audio).unwrap_or(0),
-        opts,
-    );
+    let res = wait_ffmpeg_with_progress(child, probe_audio_duration_ms(audio).unwrap_or(0), opts);
     if res.is_err() {
         // Surface the filter-log path so the user can investigate.
         emit_progress(
@@ -1445,9 +1452,7 @@ fn wait_ffmpeg_with_progress(
                     } else {
                         ((duration_s - secs).max(0.0) * 1000.0) as u64
                     };
-                    if let (Some(id), Some(cb)) =
-                        (export_id.as_deref(), progress_cb.as_ref())
-                    {
+                    if let (Some(id), Some(cb)) = (export_id.as_deref(), progress_cb.as_ref()) {
                         let now_ms = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis() as u64)
@@ -1790,7 +1795,10 @@ mod tests {
                     italic: false,
                 };
                 let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
-                assert!(f.starts_with("drawtext="), "align={align} valign={valign}: {f}");
+                assert!(
+                    f.starts_with("drawtext="),
+                    "align={align} valign={valign}: {f}"
+                );
                 // A multi-line layer produces multiple drawtext filters
                 // joined by commas — every comma must separate two
                 // independent drawtext=... expressions.
@@ -1816,12 +1824,8 @@ mod tests {
             rotation_speed: 0.0,
             opacity: 1.0,
         };
-        let extras = append_decorative_layers(
-            &mut chain_static,
-            &mut last_static,
-            &[layer_static],
-            true,
-        );
+        let extras =
+            append_decorative_layers(&mut chain_static, &mut last_static, &[layer_static], true);
         assert_eq!(extras.len(), 1, "static rotation must add 1 video input");
         assert_eq!(extras[0].kind, ExtraInputKind::Video);
         // Rotating variant.
@@ -1844,12 +1848,18 @@ mod tests {
             // loops. We deliberately do NOT use the `loop=` filter
             // because `loop=-1:size=1:start=0` literally repeats the
             // first source frame, producing a static image.
-            assert!(chain.contains("fps=25"),
-                "{label}: expected explicit fps normalisation: {chain}");
-            assert!(chain.contains("setpts=N/(25*TB)"),
-                "{label}: expected setpts to renumber PTS: {chain}");
-            assert!(!chain.contains("loop=-1:size=1"),
-                "{label}: must not repeat only the first frame: {chain}");
+            assert!(
+                chain.contains("fps=25"),
+                "{label}: expected explicit fps normalisation: {chain}"
+            );
+            assert!(
+                chain.contains("setpts=N/(25*TB)"),
+                "{label}: expected setpts to renumber PTS: {chain}"
+            );
+            assert!(
+                !chain.contains("loop=-1:size=1"),
+                "{label}: must not repeat only the first frame: {chain}"
+            );
             // The literal commas are ALLOWED only inside the alpha
             // pipeline: `format=rgba,colorchannelmixer=aa=…` — these
             // are filter separators inside the chain (legitimate).
@@ -1860,10 +1870,15 @@ mod tests {
                 "{label}: expected alpha pipeline comma: {chain}"
             );
             if chain.contains("rotate=") {
-                assert!(chain.contains("rotate=t*2*PI*0.5") || chain.contains("rotate=t*2*PI*0.0"),
-                    "{label}: expected rotate expression: {chain}");
+                assert!(
+                    chain.contains("rotate=t*2*PI*0.5") || chain.contains("rotate=t*2*PI*0.0"),
+                    "{label}: expected rotate expression: {chain}"
+                );
             }
-            assert!(chain.contains("overlay="), "{label}: expected overlay: {chain}");
+            assert!(
+                chain.contains("overlay="),
+                "{label}: expected overlay: {chain}"
+            );
             // No `if(` / `gte(` / `lte(` — these introduce commas.
             assert!(!chain.contains("if("), "{label}: bare `if(`: {chain}");
             assert!(!chain.contains("gte("), "{label}: bare `gte(`: {chain}");

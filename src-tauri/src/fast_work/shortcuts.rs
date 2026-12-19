@@ -52,7 +52,10 @@ pub fn reload_shortcut(app: &AppHandle, state: &FastWorkArc) -> Result<(), Strin
     Ok(())
 }
 
-async fn run_hotkey_generate(app: &AppHandle, state: &FastWorkArc) -> Result<crate::fast_work::config::FastWorkGeneration, String> {
+async fn run_hotkey_generate(
+    app: &AppHandle,
+    state: &FastWorkArc,
+) -> Result<crate::fast_work::config::FastWorkGeneration, String> {
     let text = selection_capture::capture_selection_text(app)?;
     super::commands::generate_text(state, text).await
 }

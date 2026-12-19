@@ -108,11 +108,16 @@ pub fn roleplay_start_queue(
         .roleplay_queue
         .get()
         .ok_or_else(|| "kolejka roleplay nie jest gotowa".to_string())?;
-    queue.start_project(state.inner().clone(), project_id).map_err(err)
+    queue
+        .start_project(state.inner().clone(), project_id)
+        .map_err(err)
 }
 
 #[tauri::command]
-pub fn roleplay_pause_queue(state: State<'_, Arc<AppState>>, project_id: String) -> Result<(), String> {
+pub fn roleplay_pause_queue(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<(), String> {
     let queue = state
         .roleplay_queue
         .get()
@@ -122,7 +127,10 @@ pub fn roleplay_pause_queue(state: State<'_, Arc<AppState>>, project_id: String)
 }
 
 #[tauri::command]
-pub fn roleplay_resume_queue(state: State<'_, Arc<AppState>>, project_id: String) -> Result<(), String> {
+pub fn roleplay_resume_queue(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<(), String> {
     let queue = state
         .roleplay_queue
         .get()
@@ -133,7 +141,10 @@ pub fn roleplay_resume_queue(state: State<'_, Arc<AppState>>, project_id: String
 }
 
 #[tauri::command]
-pub fn roleplay_cancel_queue(state: State<'_, Arc<AppState>>, project_id: String) -> Result<(), String> {
+pub fn roleplay_cancel_queue(
+    state: State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<(), String> {
     let queue = state
         .roleplay_queue
         .get()
@@ -534,7 +545,11 @@ fn build_roleplay_karaoke_words(project: &RoleplayProject) -> Vec<TimedWord> {
 
     let timeline: Timeline = serde_json::from_str(&project.timeline_json).unwrap_or_default();
     let seg_by_id: std::collections::HashMap<&str, &crate::roleplay::project::RoleplaySegment> =
-        project.segments.iter().map(|s| (s.id.as_str(), s)).collect();
+        project
+            .segments
+            .iter()
+            .map(|s| (s.id.as_str(), s))
+            .collect();
     let track_name: std::collections::HashMap<&str, String> = timeline
         .tracks
         .iter()
@@ -548,7 +563,11 @@ fn build_roleplay_karaoke_words(project: &RoleplayProject) -> Vec<TimedWord> {
         })
         .collect();
 
-    let mut clips: Vec<&TimelineClip> = timeline.clips.iter().filter(|c| c.segment_id.is_some()).collect();
+    let mut clips: Vec<&TimelineClip> = timeline
+        .clips
+        .iter()
+        .filter(|c| c.segment_id.is_some())
+        .collect();
     clips.sort_by(|a, b| {
         a.start_sec
             .partial_cmp(&b.start_sec)
@@ -646,15 +665,15 @@ pub fn build_generate_req_from_profile(
         // (and any chat bubble, when the segment is replayed through the
         // chat window) carries the badge back to the same profile.
         voice_profile_id: Some(profile.id.clone()),
-                context_label: None,
-                // === subtitle granularity (2026-09-09) ===
-                // Roleplay segments currently don't surface granularity controls.
-                // Default to None (=> "word" merge) to preserve the existing
-                // behaviour; future scope: expose per-segment granularity via
-                // the segment editor.
-                subtitle_granularity: None,
-            }
-        }
+        context_label: None,
+        // === subtitle granularity (2026-09-09) ===
+        // Roleplay segments currently don't surface granularity controls.
+        // Default to None (=> "word" merge) to preserve the existing
+        // behaviour; future scope: expose per-segment granularity via
+        // the segment editor.
+        subtitle_granularity: None,
+    }
+}
 
 pub fn resolve_voice_profile(
     state: &AppState,
@@ -665,4 +684,3 @@ pub fn resolve_voice_profile(
         .cloned()
         .ok_or_else(|| format!("nie znaleziono profilu głosu: {voice_profile_id}"))
 }
-

@@ -15,7 +15,11 @@ pub struct VideoRect {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum VideoLayer {
     #[serde(rename = "cover")]
     Cover {
@@ -23,7 +27,11 @@ pub enum VideoLayer {
         visible: bool,
         rect: VideoRect,
         mode: String,
-        #[serde(rename = "objectFit", alias = "object_fit", default = "default_object_fit")]
+        #[serde(
+            rename = "objectFit",
+            alias = "object_fit",
+            default = "default_object_fit"
+        )]
         object_fit: String,
     },
     #[serde(rename = "karaoke")]
@@ -73,7 +81,11 @@ pub enum VideoLayer {
         rect: VideoRect,
         #[serde(alias = "image_path")]
         image_path: Option<String>,
-        #[serde(rename = "objectFit", alias = "object_fit", default = "default_object_fit")]
+        #[serde(
+            rename = "objectFit",
+            alias = "object_fit",
+            default = "default_object_fit"
+        )]
         object_fit: String,
         opacity: f32,
     },
@@ -82,11 +94,19 @@ pub enum VideoLayer {
         id: String,
         visible: bool,
         rect: VideoRect,
-        #[serde(rename = "shapeKind", alias = "shape_kind", default = "default_shape_kind")]
+        #[serde(
+            rename = "shapeKind",
+            alias = "shape_kind",
+            default = "default_shape_kind"
+        )]
         shape_kind: String,
         fill: String,
         stroke: String,
-        #[serde(rename = "strokeWidth", alias = "stroke_width", default = "default_stroke_width")]
+        #[serde(
+            rename = "strokeWidth",
+            alias = "stroke_width",
+            default = "default_stroke_width"
+        )]
         stroke_width: u32,
         opacity: f32,
     },
@@ -104,13 +124,25 @@ pub enum VideoLayer {
         color: String,
         #[serde(default)]
         background: bool,
-        #[serde(rename = "backgroundColor", alias = "background_color", default = "default_custom_text_bg_color")]
+        #[serde(
+            rename = "backgroundColor",
+            alias = "background_color",
+            default = "default_custom_text_bg_color"
+        )]
         background_color: String,
-        #[serde(rename = "backgroundOpacity", alias = "background_opacity", default = "default_custom_text_bg_opacity")]
+        #[serde(
+            rename = "backgroundOpacity",
+            alias = "background_opacity",
+            default = "default_custom_text_bg_opacity"
+        )]
         background_opacity: f32,
         #[serde(default = "default_custom_text_align")]
         align: String,
-        #[serde(rename = "verticalAlign", alias = "vertical_align", default = "default_custom_text_vertical_align")]
+        #[serde(
+            rename = "verticalAlign",
+            alias = "vertical_align",
+            default = "default_custom_text_vertical_align"
+        )]
         vertical_align: String,
         #[serde(default)]
         bold: bool,
@@ -124,7 +156,11 @@ pub enum VideoLayer {
         rect: VideoRect,
         #[serde(rename = "videoPath", alias = "video_path")]
         video_path: Option<String>,
-        #[serde(rename = "rotationSpeed", alias = "rotation_speed", default = "default_video_loop_speed")]
+        #[serde(
+            rename = "rotationSpeed",
+            alias = "rotation_speed",
+            default = "default_video_loop_speed"
+        )]
         rotation_speed: f32,
         #[serde(default = "default_video_loop_opacity")]
         opacity: f32,
@@ -330,19 +366,27 @@ impl VideoTemplate {
     }
 
     pub fn cover_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Cover { .. }))
+        self.layers
+            .iter()
+            .find(|l| matches!(l, VideoLayer::Cover { .. }))
     }
 
     pub fn karaoke_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Karaoke { visible: true, .. }))
+        self.layers
+            .iter()
+            .find(|l| matches!(l, VideoLayer::Karaoke { visible: true, .. }))
     }
 
     pub fn footer_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Footer { visible: true, .. }))
+        self.layers
+            .iter()
+            .find(|l| matches!(l, VideoLayer::Footer { visible: true, .. }))
     }
 
     pub fn watermark_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Watermark { visible: true, .. }))
+        self.layers
+            .iter()
+            .find(|l| matches!(l, VideoLayer::Watermark { visible: true, .. }))
     }
 }
 
@@ -513,15 +557,15 @@ pub fn preset_portrait_916() -> VideoTemplate {
                 width: 640,
                 height: 160,
             },
-                    source: "minimax_json".to_string(),
-                    font_name: "Arial".to_string(),
-                    font_size: 42,
-                    primary_color: "#A8B0C0".to_string(),
-                    highlight_color: "#FFD700".to_string(),
-                    outline: 3,
-                    alignment: 2,
-                    scroll_mode: default_karaoke_scroll_mode(),
-                },
+            source: "minimax_json".to_string(),
+            font_name: "Arial".to_string(),
+            font_size: 42,
+            primary_color: "#A8B0C0".to_string(),
+            highlight_color: "#FFD700".to_string(),
+            outline: 3,
+            alignment: 2,
+            scroll_mode: default_karaoke_scroll_mode(),
+        },
         VideoLayer::Footer {
             id: "footer".to_string(),
             visible: true,
@@ -581,15 +625,15 @@ pub fn preset_landscape_169() -> VideoTemplate {
                 width: 700,
                 height: 200,
             },
-                    source: "minimax_json".to_string(),
-                    font_name: "Arial".to_string(),
-                    font_size: 38,
-                    primary_color: "#A8B0C0".to_string(),
-                    highlight_color: "#FFD700".to_string(),
-                    outline: 3,
-                    alignment: 2,
-                    scroll_mode: default_karaoke_scroll_mode(),
-                },
+            source: "minimax_json".to_string(),
+            font_name: "Arial".to_string(),
+            font_size: 38,
+            primary_color: "#A8B0C0".to_string(),
+            highlight_color: "#FFD700".to_string(),
+            outline: 3,
+            alignment: 2,
+            scroll_mode: default_karaoke_scroll_mode(),
+        },
         VideoLayer::Footer {
             id: "footer".to_string(),
             visible: true,

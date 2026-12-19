@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::editor_quick_gen::EditorQuickGenSettings;
 use crate::minimax::{
-    self, MinimaxClonedVoice, MinimaxPresetVoice, MinimaxProviderSettings,
-    MinimaxSynthesisOptions, DEFAULT_MINIMAX_LANGUAGE, DEFAULT_MINIMAX_VOICE_ID,
+    self, MinimaxClonedVoice, MinimaxPresetVoice, MinimaxProviderSettings, MinimaxSynthesisOptions,
+    DEFAULT_MINIMAX_LANGUAGE, DEFAULT_MINIMAX_VOICE_ID,
 };
 use crate::quick_hotkeys::QuickHotkeysSettings;
 use crate::text_filters::TextFiltersSettings;

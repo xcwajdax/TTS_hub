@@ -97,19 +97,19 @@ pub struct Generation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_label: Option<String>,
     /// Created while privacy_mode was "private" — shown prominently in history UI.
-        #[serde(default)]
-        pub is_private: bool,
-        // === subtitle sidecar availability (2026-09-09) ===
-        /// `true` when a `<id>_subtitles.json` sidecar is on disk for this
-        /// generation (and the job worker has confirmed parsing succeeded).
-        /// Set by the subtitle-write path (job_queue::run_job, fast_work)
-        /// via `Db::set_generation_has_subtitles`. Surfaces in the Composer
-        /// "Czasy słów" modal and the history list to decide whether the
-        /// Tekst / Czasy toggle and the "Zapisz SRT/JSON" buttons are
-        /// enabled.
-        #[serde(default)]
-        pub has_subtitles: bool,
-    }
+    #[serde(default)]
+    pub is_private: bool,
+    // === subtitle sidecar availability (2026-09-09) ===
+    /// `true` when a `<id>_subtitles.json` sidecar is on disk for this
+    /// generation (and the job worker has confirmed parsing succeeded).
+    /// Set by the subtitle-write path (job_queue::run_job, fast_work)
+    /// via `Db::set_generation_has_subtitles`. Surfaces in the Composer
+    /// "Czasy słów" modal and the history list to decide whether the
+    /// Tekst / Czasy toggle and the "Zapisz SRT/JSON" buttons are
+    /// enabled.
+    #[serde(default)]
+    pub has_subtitles: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tag {
@@ -278,7 +278,10 @@ impl Db {
         let _ = conn.execute("ALTER TABLE generations ADD COLUMN ui_color TEXT", []);
 
         // === chat-window extension (2026-06-06) — additive, idempotent ===
-        let _ = conn.execute("ALTER TABLE generations ADD COLUMN original_prompt TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE generations ADD COLUMN original_prompt TEXT",
+            [],
+        );
         let _ = conn.execute("ALTER TABLE generations ADD COLUMN chat_session_id TEXT REFERENCES chat_sessions(id) ON DELETE SET NULL", []);
         let _ = conn.execute("ALTER TABLE generations ADD COLUMN chat_message_id TEXT REFERENCES chat_messages(id) ON DELETE SET NULL", []);
 
@@ -289,10 +292,19 @@ impl Db {
         // `POST /generate`'s optional `origin` block. See `GenerationOrigin`
         // in commands.rs.
         let _ = conn.execute("ALTER TABLE generations ADD COLUMN origin_kind TEXT", []);
-        let _ = conn.execute("ALTER TABLE generations ADD COLUMN origin_platform_id TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE generations ADD COLUMN origin_platform_id TEXT",
+            [],
+        );
         let _ = conn.execute("ALTER TABLE generations ADD COLUMN origin_user_id TEXT", []);
-        let _ = conn.execute("ALTER TABLE generations ADD COLUMN origin_user_name TEXT", []);
-        let _ = conn.execute("ALTER TABLE generations ADD COLUMN origin_thread_id TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE generations ADD COLUMN origin_user_name TEXT",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE generations ADD COLUMN origin_thread_id TEXT",
+            [],
+        );
         let _ = conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_generations_origin_kind ON generations(origin_kind, created_at DESC)",
             [],
@@ -335,25 +347,22 @@ impl Db {
             "ALTER TABLE generations ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0",
             [],
         );
+        let _ = conn.execute("ALTER TABLE generations ADD COLUMN context_label TEXT", []);
+        // Wall-clock synthesis time (ms). NULL for legacy rows generated before
+        // this column existed — UI hides the metric rather than guessing from
+        // updated_at (which also changes on archive / title edits).
         let _ = conn.execute(
-            "ALTER TABLE generations ADD COLUMN context_label TEXT",
+            "ALTER TABLE generations ADD COLUMN generation_ms INTEGER",
             [],
         );
-        // Wall-clock synthesis time (ms). NULL for legacy rows generated before
-                // this column existed — UI hides the metric rather than guessing from
-                // updated_at (which also changes on archive / title edits).
-                let _ = conn.execute(
-                    "ALTER TABLE generations ADD COLUMN generation_ms INTEGER",
-                    [],
-                );
-                // === subtitle sidecar availability (2026-09-09) — additive, idempotent ===
-                // Worker (job_queue / fast_work) sets this to 1 after successfully writing
-                // <id>_subtitles.json. Reads in row_to_gen below; the history and the
-                // Composer "Czasy słów" modal use it to skip a filesystem probe.
-                let _ = conn.execute(
-                    "ALTER TABLE generations ADD COLUMN has_subtitles INTEGER NOT NULL DEFAULT 0",
-                    [],
-                );
+        // === subtitle sidecar availability (2026-09-09) — additive, idempotent ===
+        // Worker (job_queue / fast_work) sets this to 1 after successfully writing
+        // <id>_subtitles.json. Reads in row_to_gen below; the history and the
+        // Composer "Czasy słów" modal use it to skip a filesystem probe.
+        let _ = conn.execute(
+            "ALTER TABLE generations ADD COLUMN has_subtitles INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS folders (
@@ -680,10 +689,9 @@ impl Db {
     /// Mark any leftover queued/running rows as interrupted on startup. Returns affected ids.
     pub fn mark_orphans_interrupted(&self) -> Result<Vec<String>> {
         let c = self.conn.lock().unwrap();
-        let mut stmt =
-            c.prepare(&format!(
-                "SELECT id FROM generations WHERE status IN ('{STATUS_QUEUED}','{STATUS_RUNNING}')"
-            ))?;
+        let mut stmt = c.prepare(&format!(
+            "SELECT id FROM generations WHERE status IN ('{STATUS_QUEUED}','{STATUS_RUNNING}')"
+        ))?;
         let ids: Vec<String> = stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .filter_map(|r| r.ok())
@@ -719,34 +727,34 @@ impl Db {
     }
 
     pub fn update_archived(
-            &self,
-            id: &str,
-            archived: bool,
-            new_path: &str,
-            format: &str,
-            folder_id: Option<&str>,
-        ) -> Result<()> {
-            let c = self.conn.lock().unwrap();
-            c.execute(
+        &self,
+        id: &str,
+        archived: bool,
+        new_path: &str,
+        format: &str,
+        folder_id: Option<&str>,
+    ) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
                 "UPDATE generations SET is_archived = ?1, file_path = ?2, format = ?3, folder_id = ?4 WHERE id = ?5",
                 params![archived as i32, new_path, format, folder_id, id],
             )?;
-            Ok(())
-        }
+        Ok(())
+    }
 
-        /// Mark a generation as having a subtitle sidecar on disk. Called by the
-        /// job worker / fast_work flow right after `<id>_subtitles.json` is
-        /// successfully written. The UI uses the flag to decide whether to
-        /// enable the "Czasy słów" modal and the "Zapisz SRT/JSON" buttons.
-        /// Idempotent — calling it twice is a no-op.
-        pub fn set_generation_has_subtitles(&self, id: &str, has_subtitles: bool) -> Result<()> {
-            let c = self.conn.lock().unwrap();
-            c.execute(
-                "UPDATE generations SET has_subtitles = ?1 WHERE id = ?2",
-                params![has_subtitles as i32, id],
-            )?;
-            Ok(())
-        }
+    /// Mark a generation as having a subtitle sidecar on disk. Called by the
+    /// job worker / fast_work flow right after `<id>_subtitles.json` is
+    /// successfully written. The UI uses the flag to decide whether to
+    /// enable the "Czasy słów" modal and the "Zapisz SRT/JSON" buttons.
+    /// Idempotent — calling it twice is a no-op.
+    pub fn set_generation_has_subtitles(&self, id: &str, has_subtitles: bool) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE generations SET has_subtitles = ?1 WHERE id = ?2",
+            params![has_subtitles as i32, id],
+        )?;
+        Ok(())
+    }
 
     pub fn list_generations_in_folder(&self, folder_id: Option<&str>) -> Result<Vec<Generation>> {
         let c = self.conn.lock().unwrap();
@@ -772,11 +780,7 @@ impl Db {
     /// e.g. "telegram", "discord"). Used by the bot to audit its own history
     /// and by the desktop UI to filter external-messenger generations. NULL
     /// rows (desktop-UI, pre-migration) are excluded.
-    pub fn list_by_origin_kind(
-        &self,
-        origin_kind: &str,
-        limit: i64,
-    ) -> Result<Vec<Generation>> {
+    pub fn list_by_origin_kind(&self, origin_kind: &str, limit: i64) -> Result<Vec<Generation>> {
         let c = self.conn.lock().unwrap();
         let lim = limit.clamp(1, 10_000);
         let sql = format!(
@@ -1059,7 +1063,9 @@ impl Db {
 
     pub fn count_roleplay_projects(&self) -> Result<usize> {
         let c = self.conn.lock().unwrap();
-        let n: i64 = c.query_row("SELECT COUNT(*) FROM roleplay_projects", [], |row| row.get(0))?;
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM roleplay_projects", [], |row| {
+            row.get(0)
+        })?;
         Ok(n as usize)
     }
 
@@ -1188,10 +1194,10 @@ fn row_to_gen(row: &rusqlite::Row) -> rusqlite::Result<Generation> {
         origin_user_name: row.get(36)?,
         origin_thread_id: row.get(37)?,
         voice_profile_id: row.get(38)?,
-                context_label: row.get(39)?,
-                is_private: row.get::<_, Option<i32>>(40)?.unwrap_or(0) != 0,
-                has_subtitles: row.get::<_, Option<i32>>(41)?.unwrap_or(0) != 0,
-            })
+        context_label: row.get(39)?,
+        is_private: row.get::<_, Option<i32>>(40)?.unwrap_or(0) != 0,
+        has_subtitles: row.get::<_, Option<i32>>(41)?.unwrap_or(0) != 0,
+    })
 }
 
 fn row_to_folder(row: &rusqlite::Row) -> rusqlite::Result<Folder> {
@@ -1227,7 +1233,9 @@ fn row_to_folder_rule(row: &rusqlite::Row) -> rusqlite::Result<FolderRule> {
     })
 }
 
-fn row_to_roleplay_project(row: &rusqlite::Row) -> rusqlite::Result<crate::roleplay::RoleplayProject> {
+fn row_to_roleplay_project(
+    row: &rusqlite::Row,
+) -> rusqlite::Result<crate::roleplay::RoleplayProject> {
     Ok(crate::roleplay::RoleplayProject {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -1241,7 +1249,9 @@ fn row_to_roleplay_project(row: &rusqlite::Row) -> rusqlite::Result<crate::rolep
     })
 }
 
-fn row_to_roleplay_segment(row: &rusqlite::Row) -> rusqlite::Result<crate::roleplay::RoleplaySegment> {
+fn row_to_roleplay_segment(
+    row: &rusqlite::Row,
+) -> rusqlite::Result<crate::roleplay::RoleplaySegment> {
     Ok(crate::roleplay::RoleplaySegment {
         id: row.get(0)?,
         project_id: row.get(1)?,
@@ -1310,7 +1320,10 @@ impl Db {
         Ok(project)
     }
 
-    pub fn roleplay_get_project(&self, id: &str) -> Result<Option<crate::roleplay::RoleplayProject>> {
+    pub fn roleplay_get_project(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::roleplay::RoleplayProject>> {
         let c = self.conn.lock().unwrap();
         let mut stmt = c.prepare(
             "SELECT id, name, created_at, updated_at, doc_json, palette_json, timeline_json, status
@@ -1407,10 +1420,7 @@ impl Db {
         Ok(())
     }
 
-    pub fn roleplay_update_segment(
-        &self,
-        seg: &crate::roleplay::RoleplaySegment,
-    ) -> Result<()> {
+    pub fn roleplay_update_segment(&self, seg: &crate::roleplay::RoleplaySegment) -> Result<()> {
         let c = self.conn.lock().unwrap();
         c.execute(
             "UPDATE roleplay_segments SET order_index = ?2, text = ?3, voice_profile_id = ?4, color = ?5,

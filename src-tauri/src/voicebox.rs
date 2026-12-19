@@ -354,7 +354,8 @@ impl VoiceBoxClient {
         profile_id: &str,
         body: &VoiceBoxProfileCreate,
     ) -> Result<VoiceBoxProfile> {
-        self.put_json(&format!("/profiles/{profile_id}"), body).await
+        self.put_json(&format!("/profiles/{profile_id}"), body)
+            .await
     }
 
     pub async fn delete_profile(&self, profile_id: &str) -> Result<()> {
@@ -429,7 +430,9 @@ impl VoiceBoxClient {
     }
 
     pub async fn fetch_sample_audio(&self, sample_id: &str) -> Result<VoiceBoxAudioPayload> {
-        let (bytes, format) = self.fetch_audio_path(&format!("/samples/{sample_id}")).await?;
+        let (bytes, format) = self
+            .fetch_audio_path(&format!("/samples/{sample_id}"))
+            .await?;
         Ok(audio_payload(bytes, format))
     }
 
@@ -447,7 +450,10 @@ impl VoiceBoxClient {
         if let Some(offset) = query.offset {
             req = req.query(&[("offset", offset.to_string())]);
         }
-        let resp = req.send().await.context("Voice Box history request failed")?;
+        let resp = req
+            .send()
+            .await
+            .context("Voice Box history request failed")?;
         self.parse_json(resp).await
     }
 
@@ -459,7 +465,10 @@ impl VoiceBoxClient {
         self.delete(&format!("/history/{generation_id}")).await
     }
 
-    pub async fn fetch_generation_audio(&self, generation_id: &str) -> Result<VoiceBoxAudioPayload> {
+    pub async fn fetch_generation_audio(
+        &self,
+        generation_id: &str,
+    ) -> Result<VoiceBoxAudioPayload> {
         let (bytes, format) = self.download_audio(generation_id).await?;
         Ok(audio_payload(bytes, format))
     }
@@ -505,10 +514,7 @@ impl VoiceBoxClient {
     /// Status for each PL allowlisted model (including not-yet-downloaded).
     pub async fn list_pl_model_statuses(&self) -> Result<Vec<VoiceBoxPlModelStatus>> {
         let response: ModelStatusListResponse = self.get_json("/models/status").await?;
-        let progress_by_name = self
-            .active_download_progress()
-            .await
-            .unwrap_or_default();
+        let progress_by_name = self.active_download_progress().await.unwrap_or_default();
 
         let by_name: std::collections::HashMap<String, ModelStatus> = response
             .models
@@ -589,10 +595,7 @@ impl VoiceBoxClient {
     pub async fn download_model(&self, model_name: &str) -> Result<()> {
         ensure_pl_model(model_name)?;
         let _: serde_json::Value = self
-            .post_json(
-                "/models/download",
-                &ModelDownloadRequest { model_name },
-            )
+            .post_json("/models/download", &ModelDownloadRequest { model_name })
             .await?;
         Ok(())
     }
@@ -736,10 +739,7 @@ impl VoiceBoxClient {
                     return Err(anyhow!(
                         "{}",
                         humanize_voicebox_generation_error(
-                            generation
-                                .error
-                                .as_deref()
-                                .unwrap_or("unknown error")
+                            generation.error.as_deref().unwrap_or("unknown error")
                         )
                     ));
                 }
@@ -898,10 +898,7 @@ impl VoiceBoxClient {
 
 fn audio_payload(bytes: Vec<u8>, format: String) -> VoiceBoxAudioPayload {
     VoiceBoxAudioPayload {
-        bytes_base64: base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            &bytes,
-        ),
+        bytes_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
         format,
     }
 }
@@ -978,10 +975,11 @@ pub fn parse_voicebox_model(model: &str) -> Option<(String, Option<String>)> {
         "tada-3b-ml" | "tada-3b" => Some(("tada".into(), Some("3B".into()))),
         "tada" => Some(("tada".into(), Some("1B".into()))),
         "chatterbox_turbo" => None, // not in PL allowlist
-        other if other == "qwen"
-            || other == "qwen_custom_voice"
-            || other == "luxtts"
-            || other == "kokoro" =>
+        other
+            if other == "qwen"
+                || other == "qwen_custom_voice"
+                || other == "luxtts"
+                || other == "kokoro" =>
         {
             None
         }
@@ -1052,9 +1050,7 @@ fn humanize_voicebox_generation_error(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        classify_generation_status, humanize_voicebox_generation_error, GenerationPoll,
-    };
+    use super::{classify_generation_status, humanize_voicebox_generation_error, GenerationPoll};
 
     #[test]
     fn humanizes_stale_pkuseg_mei_path() {
