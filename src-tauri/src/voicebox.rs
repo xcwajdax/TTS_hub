@@ -126,8 +126,6 @@ struct ModelStatusListResponse {
 struct ModelStatus {
     model_name: String,
     display_name: String,
-    #[serde(default)]
-    hf_repo_id: Option<String>,
     downloaded: bool,
     #[serde(default)]
     downloading: bool,
@@ -243,6 +241,42 @@ pub struct VoiceBoxGenerateParams<'a> {
     pub model_size: Option<&'a str>,
     pub instruct: Option<&'a str>,
     pub personality: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct VoiceBoxGenerationOptions {
+    #[serde(default)]
+    pub seed: Option<i64>,
+    #[serde(default)]
+    pub model_size: Option<String>,
+    #[serde(default)]
+    pub max_chunk_chars: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crossfade_ms: Option<i32>,
+    #[serde(default)]
+    pub normalize: Option<bool>,
+}
+
+impl VoiceBoxGenerationOptions {
+    pub fn normalize(&mut self) {
+        if let Some(seed) = self.seed {
+            if seed < 0 {
+                self.seed = None;
+            }
+        }
+        if let Some(size) = self.model_size.as_mut() {
+            *size = size.trim().to_string();
+            if size.is_empty() || !matches!(size.as_str(), "1.7B" | "0.6B" | "1B" | "3B") {
+                self.model_size = Some("1.7B".to_string());
+            }
+        }
+        if let Some(chars) = self.max_chunk_chars {
+            self.max_chunk_chars = Some(chars.clamp(100, 5000));
+        }
+        if let Some(crossfade) = self.crossfade_ms {
+            self.crossfade_ms = Some(crossfade.clamp(0, 500));
+        }
+    }
 }
 
 /// Map Voicebox generation status → Hub `job:phase` string.
@@ -624,21 +658,6 @@ impl VoiceBoxClient {
         Ok(())
     }
 
-    pub async fn generate_audio(
-        &self,
-        params: VoiceBoxGenerateParams<'_>,
-    ) -> Result<VoiceBoxAudio> {
-        match self
-            .generate_audio_tracked(params, |_| {}, || false)
-            .await?
-        {
-            VoiceBoxGenerateOutcome::Ready(audio) => Ok(audio),
-            VoiceBoxGenerateOutcome::Cancelled => {
-                Err(anyhow!("Voice Box generation was cancelled"))
-            }
-        }
-    }
-
     /// Generate with status callbacks (poll `/history/{id}` every 1s until Voicebox finishes).
     pub async fn generate_audio_tracked<F, C>(
         &self,
@@ -950,19 +969,6 @@ pub fn hub_model_id_for(model_name: &str) -> &'static str {
     }
 }
 
-pub fn engine_id(model_id: &str) -> &'static str {
-    match model_id {
-        "qwen-tts-1.7B" | "qwen-tts-0.6B" => "qwen",
-        "qwen-custom-voice-1.7B" | "qwen-custom-voice-0.6B" => "qwen_custom_voice",
-        "luxtts" => "luxtts",
-        "chatterbox-tts" => "chatterbox",
-        "chatterbox-turbo" => "chatterbox_turbo",
-        "tada-1b" | "tada-3b-ml" => "tada",
-        "kokoro" => "kokoro",
-        _ => "chatterbox",
-    }
-}
-
 /// Parse Hub `voicebox:…` model id into (engine, optional model_size for TADA).
 pub fn parse_voicebox_model(model: &str) -> Option<(String, Option<String>)> {
     let rest = model.strip_prefix("voicebox:")?.trim();
@@ -985,11 +991,6 @@ pub fn parse_voicebox_model(model: &str) -> Option<(String, Option<String>)> {
         }
         other => Some((other.to_string(), None)),
     }
-}
-
-/// Engine segment from Hub model id (legacy helper). Prefer `parse_voicebox_model`.
-pub fn engine_from_model(model: &str) -> Option<String> {
-    parse_voicebox_model(model).map(|(engine, _)| engine)
 }
 
 /// Whether engine is allowed for Hub Voice Box synthesis (PL clone).

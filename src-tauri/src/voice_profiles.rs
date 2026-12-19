@@ -407,6 +407,7 @@ mod tests {
             voice_profile_id: None,
             context_label: None,
             subtitle_granularity: None,
+            voicebox_options: None,
         };
 
         let out = apply_reroute_if_configured(&settings, req);
@@ -460,6 +461,7 @@ mod tests {
             voice_profile_id: Some("segment-profile".to_string()),
             context_label: None,
             subtitle_granularity: None,
+            voicebox_options: None,
         };
 
         let out = apply_reroute_if_configured(&settings, req);
