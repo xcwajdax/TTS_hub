@@ -19,6 +19,7 @@ mcp/ttshub-mcp-server/uv.lock
 studios.env
 .env
 .cursor/skills/tts-hub-speak/config.json
+.agents/skills/tts-hub-speak/config.json
 *.mp4
 !docs/promo/video/readme-demo.mp4
 GITHUBSCREENS/

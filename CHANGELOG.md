@@ -35,6 +35,10 @@ Zasada: **po każdej udanej implementacji** (feature / fix / refactor z weryfika
 
 ## Fixed
 
+- 2026-12-27: **Ikony interfejsu wracają w zainstalowanej aplikacji** — polityka CSP zezwala teraz na obrazy `data:` i `blob:`, więc ikony SVG dołączane do bundla nie są już blokowane przez WebView (`src-tauri/tauri.conf.json`).
+
+- 2026-12-27: **Koniec cyklicznego migania okna konsoli i zawieszania aplikacji** — sprawdzanie dostępności PowerShell jest cache'owane na czas życia procesu i uruchamiane z ukrytym oknem (`CREATE_NO_WINDOW`), a status integracji Cursor działa asynchronicznie poza wątkiem UI, zamiast co 10 sekund startować `pwsh.exe` (`src-tauri/src/cursor_integration.rs`, `src-tauri/src/commands.rs`).
+
 - 2026-11-20: **Import profili głosu kompiluje się z ustawieniami ElevenLabs** — format paczki przenosi teraz opcje syntezy ElevenLabs, zachowując kompatybilność ze starszymi paczkami (`src-tauri/src/voice_pack.rs`).
 
 - 2026-11-15: **Paradee wybiera właściwy interpreter Python** — provider sprawdza interpretery z PATH i używa tego, który ładuje pakiet Paradee wraz z zależnościami; można też wskazać go przez `TTSHUB_PYTHON` (`src-tauri/src/paradee.rs`).

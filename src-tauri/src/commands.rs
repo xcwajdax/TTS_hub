@@ -3583,10 +3583,13 @@ pub fn get_session_id(state: State<'_, AppArc>) -> String {
 }
 
 #[tauri::command]
-pub fn get_cursor_integration_status(
+pub async fn get_cursor_integration_status(
     state: State<'_, AppArc>,
 ) -> Result<IntegrationStatus, String> {
-    let mut s = cursor_integration::status().map_err(err)?;
+    let mut s = tauri::async_runtime::spawn_blocking(cursor_integration::status)
+        .await
+        .map_err(|e| format!("join cursor status task: {e}"))?
+        .map_err(err)?;
     s.last_cursor_at = state.db.last_cursor_at().map_err(err)?;
     Ok(s)
 }
