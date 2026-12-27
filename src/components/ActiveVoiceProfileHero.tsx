@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { getAppSettings } from "../api/tauri";
-import type { TextFilterPreset, TtsVoiceProfile } from "../appSettings";
+import type { TtsVoiceProfile } from "../appSettings";
 import type { SettingsState } from "./Settings";
 import { useVoiceAvatar } from "../hooks/useAvatars";
 import { buildActiveVoiceContext } from "../lib/activeVoiceContext";
@@ -13,25 +13,24 @@ import { VOICE_PROFILES_CHANGED } from "../lib/voiceProfilesEvents";
 import type { TtsProvider } from "../types";
 import AvatarImage from "./avatars/AvatarImage";
 import Icon from "./Icon";
-import ActiveVoiceContextPopover from "./textFilters/ActiveVoiceContextPopover";
 import type { SettingsTabId } from "./settings/settingsTabs";
 
 interface Props {
   ttsSettings: SettingsState;
   activeVoiceProfileId: string | null;
-  activePreset?: TextFilterPreset | null;
   avatarSize?: number;
   className?: string;
   onOpenSettings?: (tab: SettingsTabId) => void;
+  children?: ReactNode;
 }
 
 export default function ActiveVoiceProfileHero({
   ttsSettings,
   activeVoiceProfileId,
-  activePreset = null,
   avatarSize = 36,
   className = "",
   onOpenSettings,
+  children,
 }: Props) {
   const [profiles, setProfiles] = useState<TtsVoiceProfile[]>([]);
 
@@ -52,8 +51,8 @@ export default function ActiveVoiceProfileHero({
   );
 
   const context = useMemo(
-    () => buildActiveVoiceContext(ttsSettings, activeProfile, activePreset),
-    [ttsSettings, activeProfile, activePreset],
+    () => buildActiveVoiceContext(ttsSettings, activeProfile),
+    [ttsSettings, activeProfile],
   );
 
   const provider = (activeProfile?.provider ?? ttsSettings.provider) as TtsProvider;
@@ -62,8 +61,10 @@ export default function ActiveVoiceProfileHero({
     : effectiveVoiceId(ttsSettings);
   const avatar = useVoiceAvatar(provider, voiceId);
 
-  const heroBody = (
-    <>
+  return (
+    <div
+      className={`active-voice-profile-hero min-w-0 ${className}`.trim()}
+    >
       <AvatarImage
         filePath={avatar?.path ?? null}
         fallbackLabel={context.profileName}
@@ -71,54 +72,62 @@ export default function ActiveVoiceProfileHero({
         className="active-voice-profile-hero__avatar shrink-0"
         title={context.profileName}
       />
-      <div className="active-voice-profile-hero__text flex flex-col min-w-0 gap-0.5">
-        <span className="active-voice-profile-hero__name truncate max-w-[12rem] font-semibold text-heading text-xs leading-tight">
-          {context.profileName}
-        </span>
-        <div className="active-voice-profile-hero__meta flex flex-nowrap items-center gap-1 min-w-0 text-[10px] text-muted leading-tight">
-          <Icon
-            name={context.providerIcon}
-            size={12}
-            className="active-voice-profile-hero__provider-icon shrink-0 opacity-80"
-          />
-          <span className="truncate max-w-[14rem]" title={context.barMetaLine}>
-            {context.barMetaLine}
+      <div className="active-voice-profile-hero__content min-w-0">
+        <div className="active-voice-profile-hero__identity">
+          <span className="active-voice-profile-hero__name truncate max-w-[12rem] font-semibold text-heading text-xs leading-tight">
+            {context.profileName}
           </span>
-          {context.barChips.map((chip) => (
-            <span
-              key={chip.label}
-              className="active-voice-context-chip shrink-0"
-              title={chip.title ?? chip.label}
-            >
-              {chip.label}
+          <div className="active-voice-profile-hero__meta flex items-center gap-1 min-w-0 text-[10px] text-muted leading-tight">
+            <Icon
+              name={context.providerIcon}
+              size={12}
+              className="active-voice-profile-hero__provider-icon shrink-0 opacity-80"
+            />
+            <span className="truncate max-w-[14rem]" title={context.barMetaLine}>
+              {context.barMetaLine}
             </span>
-          ))}
+            {context.barChips.map((chip) => (
+              <span
+                key={chip.label}
+                className="active-voice-context-chip shrink-0"
+                title={chip.title ?? chip.label}
+              >
+                {chip.label}
+              </span>
+            ))}
+          </div>
         </div>
       </div>
-    </>
-  );
-
-  if (onOpenSettings) {
-    return (
-      <ActiveVoiceContextPopover
-        context={context}
-        onOpenSettings={onOpenSettings}
+      <div className="active-voice-profile-hero__actions">
+        {children}
+        {onOpenSettings ? (
+          <button
+            type="button"
+            className="active-voice-context__settings-btn"
+            onClick={() => onOpenSettings("voice_profiles")}
+          >
+            Profile głosu
+          </button>
+        ) : null}
+      </div>
+      <div
+        className="active-voice-context__panel active-voice-context__panel--inline"
+        role="group"
+        aria-label="Szczegóły aktywnego profilu"
       >
-        <div
-          className={`active-voice-profile-hero flex items-center gap-2 shrink-0 min-w-0 ${className}`.trim()}
-        >
-          {heroBody}
-        </div>
-      </ActiveVoiceContextPopover>
-    );
-  }
-
-  return (
-    <div
-      className={`active-voice-profile-hero flex items-center gap-2 shrink-0 min-w-0 ${className}`.trim()}
-      title={context.barMetaLine}
-    >
-      {heroBody}
+        <dl className="active-voice-context__grid">
+          {context.cardRows.map((row) => (
+            <div key={row.label} className="active-voice-context__cell" title={`${row.label}: ${row.value}`}>
+              <dt className="active-voice-context__cell-label">{row.label}</dt>
+              <dd
+                className={`active-voice-context__cell-value ${row.muted ? "text-muted/70 italic" : ""}`.trim()}
+              >
+                {row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     </div>
   );
 }

@@ -21,14 +21,31 @@ export interface VideoLayerBase {
   rect: VideoRect;
 }
 
+/** Physics knobs for animated avatar cover (snake_case — mirrors Rust MouthPhysicsParams). */
+export interface CoverMouthPhysics {
+  reaction_time_ms: number;
+  bounce_amplitude_px: number;
+  rotation_deg: number;
+  rotation_damping: number;
+  gravity_y: number;
+  mass: number;
+  pivot_y_ratio: number;
+  rng_seed?: number;
+}
+
 export interface CoverLayer extends VideoLayerBase {
   type: "cover";
-  mode: "profile" | "fixed_image" | "generation_color";
-  objectFit: "contain" | "cover";
+  mode: "profile" | "fixed_image" | "generation_color" | "animated_avatar";
+  objectFit: "contain" | "cover" | "fill";
+  /** Mouth split line for animated_avatar (0.1–0.9). */
+  mouthYRatio?: number;
+  /** Animation physics for animated_avatar. */
+  mouthPhysics?: CoverMouthPhysics;
 }
 
 /** How karaoke text moves inside the MP4 layer rect. */
 export type KaraokeScrollMode = "classic" | "line-focus" | "smooth";
+export type KaraokeHighlightMode = "smooth" | "word";
 
 export interface KaraokeLayer extends VideoLayerBase {
   type: "karaoke";
@@ -37,6 +54,10 @@ export interface KaraokeLayer extends VideoLayerBase {
   fontSize: number;
   primaryColor: string;
   highlightColor: string;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  /** Missing on older templates — treat as `"smooth"`. */
+  highlightMode?: KaraokeHighlightMode;
   outline: number;
   alignment: 2 | 5 | 8;
   /** Missing on older templates — treat as `"classic"`. */

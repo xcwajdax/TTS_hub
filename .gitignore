@@ -6,6 +6,7 @@ dist-ssr
 .vscode
 .idea
 src-tauri/target
+src-tauri/target-*/
 target/
 src-tauri/gen
 src-tauri/resources/fast-work/*
@@ -18,6 +19,7 @@ mcp/ttshub-mcp-server/uv.lock
 studios.env
 .env
 .cursor/skills/tts-hub-speak/config.json
+.agents/skills/tts-hub-speak/config.json
 *.mp4
 !docs/promo/video/readme-demo.mp4
 GITHUBSCREENS/
@@ -37,3 +39,5 @@ Thumbs.db
 .hermes/
 docs/promo/video/work-full/concat.txt
 docs/promo/video/work-social/concat.txt
+.superdesign/tmp/
+tmp/

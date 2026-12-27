@@ -4,8 +4,6 @@ use std::path::Path;
 
 use crate::voice_profiles::TtsVoiceProfile;
 
-pub const CONFIG_FILE: &str = "fast-work.json";
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FastWorkConfig {
     pub profile: TtsVoiceProfile,
@@ -25,6 +23,7 @@ fn default_save_format() -> String {
 }
 
 impl FastWorkConfig {
+    #[cfg(feature = "fast-work")]
     pub fn load(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
@@ -42,6 +41,7 @@ impl FastWorkConfig {
         Ok(())
     }
 
+    #[cfg(feature = "fast-work")]
     pub fn normalize(&mut self) {
         self.save_format = self.save_format.trim().to_lowercase();
         if !matches!(self.save_format.as_str(), "wav" | "mp3" | "ogg") {
@@ -60,6 +60,7 @@ impl FastWorkConfig {
     }
 }
 
+#[cfg(feature = "fast-work")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FastWorkGeneration {
@@ -74,6 +75,7 @@ pub struct FastWorkGeneration {
     pub error: Option<String>,
 }
 
+#[cfg(feature = "fast-work")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FastWorkSettingsView {

@@ -236,7 +236,9 @@ pub fn prepare_mp3_for_clipboard(
 
     cmd.arg(dst);
 
-    let output = cmd.output().context("failed to spawn ffmpeg for clipboard mp3")?;
+    let output = cmd
+        .output()
+        .context("failed to spawn ffmpeg for clipboard mp3")?;
     if !output.status.success() {
         return Err(anyhow!(
             "ffmpeg clipboard mp3 failed: {}",

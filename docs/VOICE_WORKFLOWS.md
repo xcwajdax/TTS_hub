@@ -13,6 +13,14 @@ Ten dokument opisuje bieżące przepływy głosowe po stronie aplikacji Tauri. O
 
 ## Profile głosu
 
+### Nowe klony MiniMax
+
+Kolejka nie sprawdza obecności głosu w `get_voice` przed syntezą: taka kontrola blokowałaby pierwsze użycie nieaktywnego klonu. Nieprawidłowe identyfikatory odrzuca API syntezy MiniMax.
+
+Po udanym `voice_clone` głos można od razu wybrać w profilu. MiniMax zwraca nowy klon w `get_voice` dopiero po pierwszym użyciu do syntezy, więc synchronizacja zachowuje lokalny wpis z `pending_activation_until` przez 7 dni od utworzenia. Pierwszą generację wykonaj przed upływem tego okresu. Po potwierdzeniu głosu przez API znacznik jest usuwany i lista API znów decyduje o obecności głosu. Sam upload pliku nie tworzy takiego wpisu.
+
+Źródło: [MiniMax Get Voice](https://platform.minimax.io/docs/api-reference/voice-management-get).
+
 Profil głosu to zapisany zestaw parametrów TTS używany ponownie w UI i skrótach. Dane są przechowywane w `%APPDATA%\TTS_hub\settings.json` w polu `voice_profiles`.
 
 Przykład skrócony:

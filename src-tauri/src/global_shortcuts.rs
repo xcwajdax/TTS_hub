@@ -26,8 +26,7 @@ pub fn reload_all(app: &AppHandle, state: &AppArc) -> Result<(), String> {
     let settings = state.settings.read().map_err(|e| format!("{e}"))?;
     let plugins = state.plugins_state.read().map_err(|e| format!("{e}"))?;
     let mut soundboard = state.soundboard.write().map_err(|e| format!("{e}"))?;
-    let soundboard_active =
-        crate::plugins::soundboard_plugin_active(&plugins, &soundboard);
+    let soundboard_active = crate::plugins::soundboard_plugin_active(&plugins, &soundboard);
 
     let bindings = collect_bindings(&settings.quick_hotkeys, &mut soundboard, soundboard_active);
     state
@@ -102,7 +101,10 @@ fn collect_bindings(
             if key.is_empty() || !seen.insert(key.clone()) {
                 continue;
             }
-            out.push((preset.shortcut.clone(), HotkeyTarget::QuickTts(preset.id.clone())));
+            out.push((
+                preset.shortcut.clone(),
+                HotkeyTarget::QuickTts(preset.id.clone()),
+            ));
         }
     }
 

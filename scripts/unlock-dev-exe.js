@@ -7,25 +7,22 @@
  */
 
 import { execFileSync } from "child_process";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
 if (process.platform !== "win32") {
   process.exit(0);
 }
 
-const debugExe = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "src-tauri",
-  "target",
-  "debug",
-  "tts-hub.exe",
-);
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const targetDir = process.env.CARGO_TARGET_DIR
+  ? resolve(projectRoot, process.env.CARGO_TARGET_DIR)
+  : join(projectRoot, "src-tauri", "target");
+const debugExe = join(targetDir, "debug", "tts-hub.exe");
 
 const ps = `
 $ErrorActionPreference = 'SilentlyContinue'
-$debugExe = ${JSON.stringify(debugExe)}
+$debugExe = '${debugExe.replace(/'/g, "''")}'
 $debugNorm = $debugExe.ToLowerInvariant()
 $killed = $false
 

@@ -132,8 +132,14 @@ mod tests {
 
     #[test]
     fn parse_mode() {
-        assert_eq!(VoiceboxServerMode::parse("bundled"), VoiceboxServerMode::Bundled);
-        assert_eq!(VoiceboxServerMode::parse("external"), VoiceboxServerMode::External);
+        assert_eq!(
+            VoiceboxServerMode::parse("bundled"),
+            VoiceboxServerMode::Bundled
+        );
+        assert_eq!(
+            VoiceboxServerMode::parse("external"),
+            VoiceboxServerMode::External
+        );
         assert_eq!(VoiceboxServerMode::parse(""), VoiceboxServerMode::External);
     }
 }

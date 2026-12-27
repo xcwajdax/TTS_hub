@@ -18,6 +18,7 @@ import AudioOutputSelect from "./AudioOutputSelect";
 import GenerationClipboardButtons from "./video/GenerationClipboardButtons";
 import GenerationTextModal from "./GenerationTextModal";
 import Icon from "./Icon";
+import SubtitlesModal from "./SubtitlesModal";
 import TimelinePanelMenu from "./TimelinePanelMenu";
 import TimelineRuler from "./TimelineRuler";
 import type { ArchiveFolder, ArchiveTag, Generation } from "../types";
@@ -68,6 +69,7 @@ export default function WaveformPlayer({
   const wrapRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [textModalOpen, setTextModalOpen] = useState(false);
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false);
 
   const barCount = timelineViewBarCount(timelineMode);
   const { peaks, duration: decodedDuration, loading, error: waveformError } = useAudioWaveform(src, barCount);
@@ -227,6 +229,19 @@ export default function WaveformPlayer({
             <span>Tekst</span>
           </button>
         )}
+
+        {current?.provider === "minimax" && (
+          <button
+            type="button"
+            className="shrink-0 flex items-center gap-1 text-[10px] text-muted hover:text-accent transition-colors"
+            aria-label="Pokaż czasy słów (MiniMax)"
+            title="Czasy słów (MiniMax)"
+            onClick={() => setSubtitlesOpen(true)}
+          >
+            <Icon name="view-full" size={14} />
+            <span>Czasy</span>
+          </button>
+        )}
       </div>
 
       <div className="flex-1 min-w-2" aria-hidden />
@@ -339,6 +354,16 @@ export default function WaveformPlayer({
           open={textModalOpen}
           gen={current}
           onClose={() => setTextModalOpen(false)}
+        />
+      )}
+
+      {current && subtitlesOpen && (
+        <SubtitlesModal
+          open={subtitlesOpen}
+          gen={current}
+          onClose={() => setSubtitlesOpen(false)}
+          onToast={onToast}
+          onError={onError}
         />
       )}
     </>

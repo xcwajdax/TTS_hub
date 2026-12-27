@@ -16,7 +16,6 @@ import ProvidersPage from "./pages/ProvidersPage";
 import VoiceProfilesPage from "./pages/VoiceProfilesPage";
 import AudioOutputPage from "./pages/AudioOutputPage";
 import UsagePage from "./pages/UsagePage";
-import FiltersPage from "./pages/FiltersPage";
 import QuickHotkeysPage from "./pages/QuickHotkeysPage";
 import CursorPage from "./pages/CursorPage";
 import McpPage from "./pages/McpPage";
@@ -135,13 +134,6 @@ export default function SettingsView({
             ) : null}
             {tab === "audio_output" && <AudioOutputPage />}
             {tab === "usage" && <UsagePage />}
-            {tab === "filters" && (
-              <FiltersPage
-                view={settings.view}
-                update={settings.update}
-                onError={onError}
-              />
-            )}
             {tab === "video" && (
               <VideoPage
                 view={settings.view}

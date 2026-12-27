@@ -4,7 +4,7 @@ Wersja dokumentu: **0.1.0** · maj 2026
 
 ## 1. Cel produktu
 
-**TTS Hub** to aplikacja desktopowa (Windows/macOS/Linux) do syntezy mowy przez **Google Gemini TTS**, **MiniMax** i lokalny **Voice Box**, z interfejsem do pracy ręcznej oraz **lokalnym API HTTP** do automatyzacji.
+**TTS Hub** to aplikacja desktopowa (Windows/macOS/Linux) do syntezy mowy przez **Google Gemini TTS**, **MiniMax**, **ElevenLabs** i lokalny **Voice Box**, z interfejsem do pracy ręcznej oraz **lokalnym API HTTP** do automatyzacji.
 
 ## 2. Stos technologiczny
 
@@ -13,11 +13,13 @@ Wersja dokumentu: **0.1.0** · maj 2026
 | Shell | Tauri 2 |
 | Backend | Rust (tokio, axum, rusqlite, reqwest) |
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS |
-| TTS | Google Generative Language API (modele `*-tts*`), MiniMax, Voice Box |
+| TTS | Google Generative Language API (modele `*-tts*`), MiniMax, ElevenLabs, Voice Box |
 | Historia | SQLite (`history.db`) |
 | Konwersja audio | WAV natywnie; MP3/OGG przez `ffmpeg` |
 
 ## 3. Układ interfejsu
+
+W pełnej aplikacji, po wybraniu MiniMax, obok przycisku **Generuj** dostępny jest selektor **Emocja**. Zmiana dotyczy bieżących ustawień syntezy i działa również przy generowaniu skrótem Ctrl+Enter. Opcja **Automatycznie** pomija `voice_setting.emotion`, pozostawiając dobór emocji MiniMax. Selektor współdzieli wartość z ustawieniami zaawansowanymi; zapisany profil głosu nie jest automatycznie nadpisywany. Lista opcji uwzględnia obsługę wybranego modelu.
 
 Proporcje siatki (desktop):
 

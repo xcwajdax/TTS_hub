@@ -35,6 +35,10 @@ import {
   type ProviderUsage,
 
   getProviderUsage,
+  listElevenLabsModels,
+  listElevenLabsVoices,
+  type ElevenLabsModel,
+  type ElevenLabsVoice,
 
 } from "../api/tauri";
 
@@ -62,6 +66,7 @@ import { voiceboxModelForProfile } from "../lib/voiceboxProfile";
 import MinimaxCloneVolumeControl from "./MinimaxCloneVolumeControl";
 import MinimaxAdvancedOptions from "./MinimaxAdvancedOptions";
 import { defaultMinimaxSynthesisOptions } from "../lib/minimaxOptions";
+import { defaultElevenLabsSynthesisOptions } from "../lib/elevenlabsOptions";
 
 import VoiceSamples from "./VoiceSamples";
 
@@ -136,6 +141,8 @@ export default function TtsPresetFields({
   const [minimaxSyncedAt, setMinimaxSyncedAt] = useState<number | null>(null);
 
   const [syncingVoices, setSyncingVoices] = useState(false);
+  const [elevenLabsModels, setElevenLabsModels] = useState<ElevenLabsModel[]>([]);
+  const [elevenLabsVoices, setElevenLabsVoices] = useState<ElevenLabsVoice[]>([]);
 
 
 
@@ -155,7 +162,19 @@ export default function TtsPresetFields({
 
   }, []);
 
+  useEffect(() => {
+    if (state.provider !== "elevenlabs") return;
+    listElevenLabsModels().then(setElevenLabsModels).catch(() => setElevenLabsModels([]));
+    listElevenLabsVoices().then(setElevenLabsVoices).catch(() => setElevenLabsVoices([]));
+  }, [state.provider]);
 
+  useEffect(() => {
+    if (state.provider !== "elevenlabs") return;
+    const voice = elevenLabsVoices[0]?.voice_id;
+    const model = elevenLabsModels[0]?.model_id;
+    if (voice && !elevenLabsVoices.some((v) => v.voice_id === state.voice)) onChange({ ...state, voice });
+    else if (model && !elevenLabsModels.some((m) => m.model_id === state.model)) onChange({ ...state, model });
+  }, [state.provider, state.voice, state.model, elevenLabsVoices, elevenLabsModels]);
 
   useEffect(() => {
 
@@ -343,7 +362,16 @@ export default function TtsPresetFields({
 
           : [{ id: DEFAULT_MINIMAX_MODEL, display_name: "Speech 2.8 HD" }]
 
-        : models;
+        : state.provider === "elevenlabs"
+          ? elevenLabsModels.length
+            ? elevenLabsModels.map((m) => ({ id: m.model_id, display_name: m.name }))
+            : [
+                { id: "eleven_v4", display_name: "Eleven v4" },
+                { id: "eleven_v4_turbo", display_name: "Eleven v4 Turbo" },
+                { id: "eleven_multilingual_v2", display_name: "Eleven Multilingual v2" },
+                { id: "eleven_flash_v2_5", display_name: "Eleven Flash v2.5" },
+              ]
+          : models;
 
 
 
@@ -417,6 +445,22 @@ export default function TtsPresetFields({
 
     }
 
+    if (provider === "paradee") {
+      onChange({ ...state, provider, model: "paradee:1.2", voice: "bf_isabella", multiSpeaker: false });
+      return;
+    }
+
+    if (provider === "elevenlabs") {
+      onChange({
+        ...state,
+        provider,
+        model: elevenLabsModels[0]?.model_id ?? "eleven_multilingual_v2",
+        voice: elevenLabsVoices[0]?.voice_id ?? "",
+        multiSpeaker: false,
+      });
+      return;
+    }
+
     onChange({
 
       ...state,
@@ -468,6 +512,11 @@ export default function TtsPresetFields({
 
   ];
 
+  const elevenLabsOptionKeys: Array<"stability" | "similarity_boost" | "style" | "speed"> =
+    state.model.startsWith("eleven_v4")
+      ? ["stability", "similarity_boost"]
+      : ["stability", "similarity_boost", "style", "speed"];
+
 
 
   const gridClass = compact
@@ -493,6 +542,7 @@ export default function TtsPresetFields({
           <option value="voicebox">Voice Box</option>
 
           <option value="minimax">Minimax Portal</option>
+          <option value="elevenlabs">ElevenLabs</option>
 
         </select>
 
@@ -578,6 +628,15 @@ export default function TtsPresetFields({
 
           </select>
 
+        ) : state.provider === "paradee" ? (
+
+          <select className="field" value={state.voice} onChange={(e) => update("voice", e.target.value)}>
+            <option value="bf_isabella">Isabella · kobieta · UK</option>
+            <option value="af_heart">Heart · kobieta · USA</option>
+            <option value="am_puck">Puck · mężczyzna · USA</option>
+            <option value="bm_fable">Fable · mężczyzna · UK</option>
+          </select>
+
         ) : state.provider === "minimax" ? (
 
           <select className="field" value={state.voice} onChange={(e) => update("voice", e.target.value)}>
@@ -594,6 +653,14 @@ export default function TtsPresetFields({
 
           </select>
 
+        ) : state.provider === "elevenlabs" ? (
+          elevenLabsVoices.length === 0 ? (
+            <input className="field font-mono" value={state.voice} onChange={(e) => update("voice", e.target.value)} placeholder="ElevenLabs voice_id" />
+          ) : (
+            <select className="field" value={state.voice} onChange={(e) => update("voice", e.target.value)}>
+              {elevenLabsVoices.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.name} · {v.voice_id}</option>)}
+            </select>
+          )
         ) : (
 
           <VoiceSamples
@@ -613,6 +680,28 @@ export default function TtsPresetFields({
         )}
 
       </label>
+
+
+      {state.provider === "elevenlabs" && (
+        <div className="flex flex-col gap-3 text-muted sm:col-span-2">
+          {elevenLabsOptionKeys.map((key) => {
+            const ranges = { stability: [0, 1, 0.01], similarity_boost: [0, 1, 0.01], style: [0, 1, 0.01], speed: [0.7, 1.2, 0.01] } as const;
+            const labels = { stability: "Stabilność", similarity_boost: "Podobieństwo", style: "Styl", speed: "Szybkość" };
+            const [min, max, step] = ranges[key];
+            return (
+              <label key={key} className="flex flex-col gap-1">
+                {labels[key]} · {state.elevenLabsOptions[key].toFixed(2)}
+                <input className="field" type="range" min={min} max={max} step={step} value={state.elevenLabsOptions[key]} onChange={(e) => onChange({ ...state, elevenLabsOptions: { ...state.elevenLabsOptions, [key]: Number(e.target.value) } })} />
+              </label>
+            );
+          })}
+          {!state.model.startsWith("eleven_v4") && <label className="flex items-center gap-2">
+            <input type="checkbox" checked={state.elevenLabsOptions.use_speaker_boost} onChange={(e) => onChange({ ...state, elevenLabsOptions: { ...state.elevenLabsOptions, use_speaker_boost: e.target.checked } })} />
+            Wzmocnienie podobieństwa głosu
+          </label>}
+          <button type="button" className="text-left text-xs underline" onClick={() => onChange({ ...state, elevenLabsOptions: defaultElevenLabsSynthesisOptions() })}>Przywróć domyślne parametry ElevenLabs</button>
+        </div>
+      )}
 
 
 

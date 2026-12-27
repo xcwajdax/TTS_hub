@@ -64,9 +64,7 @@ fn pipe_and_wait(
             }
         });
     }
-    let status = child
-        .wait()
-        .with_context(|| format!("wait for {label}"))?;
+    let status = child.wait().with_context(|| format!("wait for {label}"))?;
     if !status.success() {
         bail!("{label} failed with {status}");
     }
@@ -118,11 +116,7 @@ fn resolve_system_python(log: &Arc<VoiceboxLogBuffer>, app: Option<&AppHandle>) 
                 if !path.is_empty() {
                     let p = PathBuf::from(&path);
                     if p.is_file() {
-                        log.push_line(
-                            app,
-                            "stdout",
-                            &format!("Using system Python: {path}"),
-                        );
+                        log.push_line(app, "stdout", &format!("Using system Python: {path}"));
                         return Ok(p);
                     }
                 }
@@ -138,7 +132,10 @@ fn resolve_system_python(log: &Arc<VoiceboxLogBuffer>, app: Option<&AppHandle>) 
 fn venv_python(backend_root: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        backend_root.join(".venv").join("Scripts").join("python.exe")
+        backend_root
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe")
     }
     #[cfg(not(windows))]
     {
@@ -147,10 +144,7 @@ fn venv_python(backend_root: &Path) -> PathBuf {
 }
 
 /// Create `.venv` (if missing) and `pip install -r backend/requirements.txt` (+ PL engine packages).
-pub fn install_dev_backend(
-    log: &Arc<VoiceboxLogBuffer>,
-    app: Option<&AppHandle>,
-) -> Result<()> {
+pub fn install_dev_backend(log: &Arc<VoiceboxLogBuffer>, app: Option<&AppHandle>) -> Result<()> {
     if INSTALLING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -187,7 +181,11 @@ pub fn install_dev_backend(
             "python -m venv .venv",
         )?;
     } else {
-        log.push_line(app, "stdout", ".venv already present — skipping venv create");
+        log.push_line(
+            app,
+            "stdout",
+            ".venv already present — skipping venv create",
+        );
     }
 
     if !venv_py.is_file() {
@@ -196,7 +194,15 @@ pub fn install_dev_backend(
 
     run_logged(
         &venv_py,
-        &["-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools"],
+        &[
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "pip",
+            "wheel",
+            "setuptools",
+        ],
         &root,
         log,
         app,

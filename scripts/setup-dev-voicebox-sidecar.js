@@ -6,7 +6,7 @@
  */
 
 import { execSync } from "child_process";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
@@ -63,12 +63,20 @@ function createPlaceholderBinary(targetTriple) {
     minimalPE[0] = 0x4d;
     minimalPE[1] = 0x5a;
     minimalPE[2] = 0x90;
+    if (existsSync(binaryPath) && readFileSync(binaryPath).equals(minimalPE)) {
+      console.log(`Dev placeholder already exists: ${binaryName}`);
+      return;
+    }
     writeFileSync(binaryPath, minimalPE);
   } else {
     const script = `#!/bin/sh
 echo "[voicebox-server] Dev placeholder — use bundled Python or run: just dev-server in voicebox-backend/"
 exit 1
 `;
+    if (existsSync(binaryPath) && readFileSync(binaryPath, "utf8") === script) {
+      console.log(`Dev placeholder already exists: ${binaryName}`);
+      return;
+    }
     writeFileSync(binaryPath, script, { mode: 0o755 });
   }
 

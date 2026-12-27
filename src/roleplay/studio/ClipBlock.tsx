@@ -1,5 +1,6 @@
-import { useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TimelineClip } from "../types";
+import ClipTooltip from "./ClipTooltip";
 
 interface Props {
   clip: TimelineClip;
@@ -8,6 +9,8 @@ interface Props {
   trackHeight: number;
   selected: boolean;
   peaks?: Float32Array | null;
+  tooltipText?: string;
+  tooltipVoiceName?: string;
   onSelect: () => void;
   onMove: (deltaSec: number) => void;
   onTrimStart: (deltaSec: number) => void;
@@ -16,6 +19,7 @@ interface Props {
 }
 
 const HANDLE_W = 8;
+const HOVER_DELAY_MS = 250;
 
 export default function ClipBlock({
   clip,
@@ -24,6 +28,8 @@ export default function ClipBlock({
   trackHeight,
   selected,
   peaks,
+  tooltipText,
+  tooltipVoiceName,
   onSelect,
   onMove,
   onTrimStart,
@@ -36,6 +42,15 @@ export default function ClipBlock({
   const width = Math.max(24, duration * pxPerSec);
   const left = start * pxPerSec;
   const blockH = trackHeight - 8;
+
+  const [tooltip, setTooltip] = useState<{ x: number; y: number } | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const c = canvasRef.current;
@@ -70,11 +85,27 @@ export default function ClipBlock({
     ctx.globalAlpha = 1;
   }, [peaks, selected, width, blockH, color]);
 
+  const scheduleTooltip = (e: React.MouseEvent) => {
+    if (!tooltipText) return;
+    const pos = { x: e.clientX, y: e.clientY };
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => setTooltip(pos), HOVER_DELAY_MS);
+  };
+
+  const clearTooltip = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setTooltip(null);
+  };
+
   const bindDrag = (
     onDelta: (d: number) => void,
     e: React.MouseEvent,
   ) => {
     e.stopPropagation();
+    clearTooltip();
     const startX = e.clientX;
     const onMoveEv = (ev: MouseEvent) => onDelta((ev.clientX - startX) / pxPerSec);
     const up = () => {
@@ -85,6 +116,18 @@ export default function ClipBlock({
     window.addEventListener("mousemove", onMoveEv);
     window.addEventListener("mouseup", up);
   };
+
+  const tooltipNode =
+    tooltip && tooltipText ? (
+      <ClipTooltip
+        text={tooltipText}
+        voiceName={tooltipVoiceName}
+        isPause={clip.kind === "pause"}
+        x={tooltip.x}
+        y={tooltip.y}
+        onClose={clearTooltip}
+      />
+    ) : null;
 
   return (
     <div
@@ -105,6 +148,9 @@ export default function ClipBlock({
         e.stopPropagation();
         onSelect();
       }}
+      onMouseEnter={scheduleTooltip}
+      onMouseMove={scheduleTooltip}
+      onMouseLeave={clearTooltip}
     >
       <canvas ref={canvasRef} className="w-full h-full pointer-events-none" style={{ width, height: blockH }} />
       <div
@@ -122,6 +168,7 @@ export default function ClipBlock({
         style={{ left: HANDLE_W, right: HANDLE_W }}
         onMouseDown={(e) => bindDrag(onMove, e)}
       />
+      {tooltipNode}
     </div>
   );
 }

@@ -26,9 +26,11 @@ export function voiceAvatarKey(provider: TtsProvider, voiceId: string): string {
 
 export function inferGenerationProvider(gen: Generation): TtsProvider {
   const p = gen.provider;
-  if (p === "google" || p === "minimax" || p === "voicebox") return p;
+  if (p === "google" || p === "minimax" || p === "voicebox" || p === "paradee" || p === "elevenlabs") return p;
   if (gen.model.startsWith("minimax:")) return "minimax";
   if (gen.model.startsWith("voicebox:")) return "voicebox";
+  if (gen.model.startsWith("eleven_")) return "elevenlabs";
+  if (gen.model.startsWith("paradee:")) return "paradee";
   return "google";
 }
 

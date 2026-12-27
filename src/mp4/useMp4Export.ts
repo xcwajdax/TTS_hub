@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { copyGenerationMp4ToClipboard } from "../api/tauri";
+import { cancelGenerationMp4Export, copyGenerationMp4ToClipboard } from "../api/tauri";
 import { promptExportGenerationMp4 } from "../lib/exportGenerationMp3";
 import {
   subscribeMp4ExportProgress,
@@ -7,8 +7,9 @@ import {
 } from "../lib/mp4ExportProgress";
 import type { TtsVoiceProfile } from "../appSettings";
 import type { Generation } from "../types";
+import { isMockUiMode } from "../lib/mockUi/isMockUiMode";
 
-export type Mp4ExportPhase = "idle" | "starting" | "render" | "done" | "error";
+export type Mp4ExportPhase = "idle" | "starting" | "render" | "cancelling" | "cancelled" | "done" | "error";
 
 export interface Mp4LogEntry {
   at: number;
@@ -46,11 +47,12 @@ const INITIAL_STATE: Mp4ExportState = {
 /** Client-side ETA fallback: 3s overhead + 1.2× audio duration. */
 function clientEtaMs(generation: Generation | null | undefined, percent: number): number | null {
   if (!generation) return null;
+  if (!Number.isFinite(percent) || percent <= 0.08) return null;
   const durationMs = generation.duration_ms ?? 0;
-  const overheadMs = 3000;
+  const overheadMs = 2500;
   const renderMs = Math.round(durationMs * 1.2);
   const totalMs = overheadMs + renderMs;
-  const p = Math.max(0.05, Math.min(0.98, percent));
+  const p = Math.max(0, Math.min(1, (percent - 0.08) / 0.87));
   return Math.max(0, Math.round(totalMs * (1 - p)));
 }
 
@@ -64,6 +66,7 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
   const [state, setState] = useState<Mp4ExportState>(INITIAL_STATE);
   const tickRef = useRef<number | null>(null);
   const [tick, setTick] = useState(0);
+  const cancelRequestedRef = useRef(false);
 
   const genId = generation?.id ?? null;
 
@@ -84,7 +87,7 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
   // we unlisten immediately. This guarantees at most one listener per
   // `genId` is active regardless of StrictMode mount cycles.
   useEffect(() => {
-    if (!genId) return;
+    if (!genId || isMockUiMode()) return;
     let cancelled = false;
     void subscribeMp4ExportProgress(genId, (p: Mp4ExportProgress) => {
       setState((prev) => {
@@ -94,6 +97,8 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
         const lowerText = text.toLowerCase();
         const kind: Mp4LogEntry["kind"] = p.phase === "error"
           ? "error"
+          : p.phase === "cancelled"
+            ? "warn"
           : p.phase === "done"
             ? "ok"
             : lowerText.includes("błąd") || lowerText.includes("error")
@@ -112,11 +117,15 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
           last.text === text &&
           last.kind === kind &&
           now - last.at < 300;
-        const log = isDuplicate
-          ? prev.log
-          : [...prev.log, { at: now, text, kind }].slice(-80);
+        const isLiveRenderLine = p.phase === "render" && last?.text.startsWith("Renderowanie klatek");
+        const log = isLiveRenderLine
+          ? [...prev.log.slice(0, -1), { at: now, text, kind }]
+          : isDuplicate
+            ? prev.log
+            : [...prev.log, { at: now, text, kind }].slice(-80);
         const isDone = p.phase === "done";
         const isErr = p.phase === "error";
+        const isCancelled = p.phase === "cancelled";
         return {
           ...prev,
           phase: isStart
@@ -125,6 +134,8 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
               ? "render"
               : isDone
                 ? "done"
+                : isCancelled
+                  ? "cancelled"
                 : isErr
                   ? "error"
                   : prev.phase,
@@ -132,9 +143,10 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
           message: text,
           etaMs: typeof p.etaMs === "number" && p.phase === "render" ? p.etaMs : prev.etaMs,
           startedAtMs,
-          finishedAtMs: isDone || isErr ? Date.now() : prev.finishedAtMs,
+          finishedAtMs: isDone || isErr || isCancelled ? Date.now() : prev.finishedAtMs,
           log,
           error: isErr ? text : prev.error,
+          lastFilePath: p.filePath ?? prev.lastFilePath,
         };
       });
     }).then((unlisten) => {
@@ -170,11 +182,29 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
   }, [state.etaMs, state.percent, generation, tick]);
 
   const reset = useCallback(() => {
+    cancelRequestedRef.current = false;
     setState(INITIAL_STATE);
   }, []);
 
+  const cancel = useCallback(async () => {
+    if (!generation || (state.phase !== "starting" && state.phase !== "render")) return;
+    cancelRequestedRef.current = true;
+    setState((prev) => ({
+      ...prev,
+      phase: "cancelling",
+      message: "Zatrzymuję generowanie…",
+      log: [...prev.log, { at: Date.now(), text: "Zatrzymuję generowanie…", kind: "warn" }],
+    }));
+    try {
+      await cancelGenerationMp4Export(generation.id);
+    } catch (e) {
+      setState((prev) => ({ ...prev, phase: "error", error: String(e), finishedAtMs: Date.now() }));
+    }
+  }, [generation, state.phase]);
+
   const startCopy = useCallback(async () => {
     if (!generation) return;
+    cancelRequestedRef.current = false;
     setState(() => ({
       ...INITIAL_STATE,
       phase: "starting",
@@ -187,12 +217,12 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
     } catch (e) {
       setState((prev) => ({
         ...prev,
-        phase: "error",
-        error: String(e),
+        phase: cancelRequestedRef.current ? "cancelled" : "error",
+        error: cancelRequestedRef.current ? null : String(e),
         finishedAtMs: Date.now(),
         log: [
           ...prev.log,
-          { at: Date.now(), text: `Błąd: ${String(e)}`, kind: "error" },
+          { at: Date.now(), text: cancelRequestedRef.current ? "Generowanie zatrzymane" : `Błąd: ${String(e)}`, kind: cancelRequestedRef.current ? "warn" : "error" },
         ],
       }));
     }
@@ -200,6 +230,7 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
 
   const startSave = useCallback(async () => {
     if (!generation) return;
+    cancelRequestedRef.current = false;
     setState(() => ({
       ...INITIAL_STATE,
       phase: "starting",
@@ -208,16 +239,19 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
       lastAction: "save",
     }));
     try {
-      await promptExportGenerationMp4(generation, voiceProfiles, templateId);
+      const filePath = await promptExportGenerationMp4(generation, voiceProfiles, templateId);
+      if (filePath) {
+        setState((prev) => ({ ...prev, lastFilePath: filePath }));
+      }
     } catch (e) {
       setState((prev) => ({
         ...prev,
-        phase: "error",
-        error: String(e),
+        phase: cancelRequestedRef.current ? "cancelled" : "error",
+        error: cancelRequestedRef.current ? null : String(e),
         finishedAtMs: Date.now(),
         log: [
           ...prev.log,
-          { at: Date.now(), text: `Błąd: ${String(e)}`, kind: "error" },
+          { at: Date.now(), text: cancelRequestedRef.current ? "Generowanie zatrzymane" : `Błąd: ${String(e)}`, kind: cancelRequestedRef.current ? "warn" : "error" },
         ],
       }));
     }
@@ -228,6 +262,7 @@ export function useMp4Export({ generation, voiceProfiles = [], templateId }: Use
     liveEtaMs,
     startCopy,
     startSave,
+    cancel,
     reset,
   };
 }

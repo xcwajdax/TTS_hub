@@ -76,7 +76,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:8765 http://localhost:* ipc: http://tauri.localhost; media-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:8765 blob: data:; connect-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:8765 http://localhost:* ws://localhost:* ipc: http://tauri.localhost",
+      "csp": "default-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:8765 http://localhost:* ipc: http://tauri.localhost; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http://127.0.0.1:8765; media-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:8765 blob: data:; connect-src 'self' asset: http://asset.localhost https://asset.localhost http://127.0.0.1:8765 http://localhost:* ws://localhost:* ipc: http://tauri.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": ["**"]

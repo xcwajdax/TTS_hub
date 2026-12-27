@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::db::{Generation, GenerationUsage, STATUS_DONE, STATUS_QUEUED, STATUS_RUNNING};
+use crate::db::{Generation, GenerationUsage, STATUS_DONE, STATUS_RUNNING};
 
 /// In-memory generations for incognito mode (never written to SQLite).
 pub struct EphemeralStore {
@@ -54,19 +54,6 @@ impl EphemeralStore {
         };
         g.status = STATUS_RUNNING.to_string();
         g.attempts += 1;
-        g.updated_at = chrono::Utc::now().timestamp_millis();
-        true
-    }
-
-    pub fn mark_queued(&self, id: &str) -> bool {
-        let Ok(mut map) = self.generations.lock() else {
-            return false;
-        };
-        let Some(g) = map.get_mut(id) else {
-            return false;
-        };
-        g.status = STATUS_QUEUED.to_string();
-        g.error = None;
         g.updated_at = chrono::Utc::now().timestamp_millis();
         true
     }
@@ -142,14 +129,6 @@ impl EphemeralStore {
 
     pub fn remove(&self, id: &str) -> Option<Generation> {
         self.generations.lock().ok()?.remove(id)
-    }
-
-    pub fn mark_cancelled(&self, id: &str) -> Option<Generation> {
-        let Ok(mut map) = self.generations.lock() else {
-            return None;
-        };
-        let g = map.remove(id)?;
-        Some(g)
     }
 }
 

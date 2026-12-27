@@ -1,14 +1,21 @@
+#[cfg(feature = "fast-work")]
 mod commands;
 pub mod config;
+#[cfg(feature = "fast-work")]
 mod shortcuts;
+#[cfg(feature = "fast-work")]
 mod state;
 
+#[cfg(feature = "fast-work")]
 use std::sync::Arc;
 
+#[cfg(feature = "fast-work")]
 use tauri::Manager;
 
-use crate::fast_work::state::{FastWorkArc, FastWorkState};
+#[cfg(feature = "fast-work")]
+use crate::fast_work::state::FastWorkState;
 
+#[cfg(feature = "fast-work")]
 pub fn run(context: tauri::Context) {
     let app_state = match FastWorkState::initialize() {
         Ok(s) => Arc::new(s),

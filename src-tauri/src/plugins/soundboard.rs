@@ -17,12 +17,8 @@ type AppArc = Arc<AppState>;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SoundboardAudio {
     Empty,
-    Generation {
-        id: String,
-    },
-    File {
-        stored_path: String,
-    },
+    Generation { id: String },
+    File { stored_path: String },
 }
 
 impl SoundboardAudio {
@@ -70,9 +66,7 @@ fn default_slot(index: usize) -> SoundboardSlot {
 }
 
 fn default_slots() -> Vec<SoundboardSlot> {
-    (0..SOUNDBOARD_SLOT_COUNT)
-        .map(default_slot)
-        .collect()
+    (0..SOUNDBOARD_SLOT_COUNT).map(default_slot).collect()
 }
 
 impl Default for SoundboardSettings {
@@ -306,10 +300,7 @@ pub fn set_soundboard_slot_impl(
         .generation_id
         .as_ref()
         .is_some_and(|s| !s.trim().is_empty());
-    let has_file = req
-        .file_path
-        .as_ref()
-        .is_some_and(|s| !s.trim().is_empty());
+    let has_file = req.file_path.as_ref().is_some_and(|s| !s.trim().is_empty());
     if has_gen == has_file {
         return Err("Podaj generation_id albo file_path (nie oba).".into());
     }
@@ -339,9 +330,7 @@ pub fn set_soundboard_slot_impl(
 
     sb.normalize();
     let view = to_public(&sb);
-    state
-        .persist_soundboard(&sb)
-        .map_err(|e| format!("{e}"))?;
+    state.persist_soundboard(&sb).map_err(|e| format!("{e}"))?;
     Ok(view)
 }
 
@@ -377,9 +366,7 @@ pub fn update_soundboard_slot_impl(
     }
     sb.normalize();
     let view = to_public(&sb);
-    state
-        .persist_soundboard(&sb)
-        .map_err(|e| format!("{e}"))?;
+    state.persist_soundboard(&sb).map_err(|e| format!("{e}"))?;
     Ok(view)
 }
 
@@ -399,16 +386,11 @@ pub fn clear_soundboard_slot_impl(
     *slot = default_slot(index);
     sb.normalize();
     let view = to_public(&sb);
-    state
-        .persist_soundboard(&sb)
-        .map_err(|e| format!("{e}"))?;
+    state.persist_soundboard(&sb).map_err(|e| format!("{e}"))?;
     Ok(view)
 }
 
-pub fn soundboard_slot_audio_path(
-    state: &AppArc,
-    index: usize,
-) -> Result<PathBuf, String> {
+pub fn soundboard_slot_audio_path(state: &AppArc, index: usize) -> Result<PathBuf, String> {
     if index >= SOUNDBOARD_SLOT_COUNT {
         return Err(format!("Nieprawidłowy indeks slotu: {index}"));
     }

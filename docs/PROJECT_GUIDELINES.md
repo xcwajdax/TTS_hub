@@ -161,6 +161,7 @@ Szablon: [.github/pull_request_template.md](../.github/pull_request_template.md)
 | Widoczny UI, instalacja | [README.md](../README.md), ewentualnie `docs/screenshots/` |
 | Gotowość release / blokery | [docs/PUBLICATION_READINESS.md](PUBLICATION_READINESS.md) |
 | Zasady pracy (ten dokument) | [docs/PROJECT_GUIDELINES.md](PROJECT_GUIDELINES.md) |
+| Każda udana implementacja (feature / fix / refactor z weryfikacją) | [CHANGELOG.md](../CHANGELOG.md) — dopisz sekcję pod `## [Unreleased]` (format i procedura w [`AGENTS.md`](../AGENTS.md) §„CHANGELOG — after every implementation") |
 
 README ma być **wizytówką**, nie duplikatem specyfikacji — linkuj do `docs/`.
 
@@ -227,6 +228,7 @@ docs/
 - [ ] Ręczny test w Tauri OK
 - [ ] Brak sekretów w diffie
 - [ ] Dokumentacja zaktualizowana (jeśli API/UX)
+- [ ] **CHANGELOG**: wpis dopisany pod `## [Unreleased]` (jeśli zmiana user-facing)
 - [ ] Commit message opisuje **dlaczego**, nie tylko **co**
 
 ---

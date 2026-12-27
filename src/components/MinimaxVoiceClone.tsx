@@ -109,6 +109,10 @@ export default function MinimaxVoiceClone({ model, onCloned, onError }: Props) {
       </div>
       <div className="flex flex-col gap-1 text-xs text-muted">
         <span>Prompt audio (opc.)</span>
+        <p className="text-[10px] text-muted/80 leading-snug">
+          Krótkie nagranie (&lt;8 s) sterujące tonem i akcentem — wysyłane do API MiniMax
+          jako osobny plik referencyjny. Działa w parze z polem „Tekst promptu” (transkrypcja).
+        </p>
         <div className="flex gap-2">
           <button type="button" className="btn text-xs" onClick={() => void pickAudio("prompt")}>
             Wybierz…

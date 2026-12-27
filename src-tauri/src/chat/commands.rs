@@ -18,7 +18,9 @@ use crate::state::AppState;
 /// so commands receive `State<'_, Arc<AppState>>`.
 type AppArc = Arc<AppState>;
 
-fn lock_db<'a>(state: &'a State<'_, AppArc>) -> Result<std::sync::MutexGuard<'a, rusqlite::Connection>, String> {
+fn lock_db<'a>(
+    state: &'a State<'_, AppArc>,
+) -> Result<std::sync::MutexGuard<'a, rusqlite::Connection>, String> {
     Ok(state.db.conn())
 }
 
@@ -132,10 +134,7 @@ pub fn chat_add_message(
 /// error if the message has no audio. Used by the frontend to look up the
 /// audio URL via `playbackAudioSrc(generation_id)`.
 #[tauri::command]
-pub fn chat_replay_message(
-    state: State<'_, AppArc>,
-    message_id: String,
-) -> Result<String, String> {
+pub fn chat_replay_message(state: State<'_, AppArc>, message_id: String) -> Result<String, String> {
     let conn = lock_db(&state)?;
     db::message_generation_id(&conn, &message_id)
         .map_err(|e| e.to_string())?

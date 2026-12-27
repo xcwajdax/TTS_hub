@@ -9,6 +9,7 @@ import {
 import { engineFromHubModelId } from "./voiceboxPlModels";
 import type { SettingsState } from "../components/Settings";
 import { defaultMinimaxSynthesisOptions } from "./minimaxOptions";
+import { normalizeElevenLabsSynthesisOptions } from "./elevenlabsOptions";
 import { compactVoiceBoxGenerationOptions, mergeVoiceBoxGenerationOptions } from "./voiceboxOptions";
 import { inferGenerationProvider, notifyAvatarsChanged } from "./avatars";
 import { VOICE_PROFILES_CHANGED } from "./voiceProfilesEvents";
@@ -57,6 +58,7 @@ export function settingsStateToVoiceProfile(
     minimax_vol: state.provider === "minimax" ? state.minimaxVol : null,
     minimax_pitch: state.provider === "minimax" ? state.minimaxPitch : null,
     minimax_options: state.provider === "minimax" ? state.minimaxOptions : null,
+    elevenlabs_options: state.provider === "elevenlabs" ? normalizeElevenLabsSynthesisOptions(state.elevenLabsOptions) : null,
     voicebox_options:
       state.provider === "voicebox" ? compactVoiceBoxGenerationOptions(state.voiceboxOptions) : null,
     multi_speaker: state.provider === "google" && state.multiSpeaker,
@@ -103,6 +105,7 @@ export function voiceProfileToSettingsState(profile: TtsVoiceProfile): SettingsS
         }
       : defaultMinimaxSynthesisOptions(),
     voiceboxOptions: mergeVoiceBoxGenerationOptions(profile.voicebox_options),
+    elevenLabsOptions: normalizeElevenLabsSynthesisOptions(profile.elevenlabs_options),
   };
 }
 
@@ -283,6 +286,8 @@ export function voiceProfileProviderLabel(provider: string): string {
   const p = provider.trim().toLowerCase() || "google";
   if (p === "minimax") return "MiniMax";
   if (p === "voicebox") return "Voice Box";
+  if (p === "paradee") return "Paradee";
+  if (p === "elevenlabs") return "ElevenLabs";
   if (p === "google") return "Google Gemini";
   return provider.trim() || "Inny provider";
 }

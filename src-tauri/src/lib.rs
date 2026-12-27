@@ -1,54 +1,60 @@
 mod app_settings;
-mod global_shortcuts;
-mod plugins;
-mod avatars;
 mod audio;
+mod audio_output_devices;
+mod avatar_layer;
+mod avatar_physics;
+mod avatar_render;
+mod avatar_split;
+mod avatars;
+mod chat;
 mod commands;
 mod config;
 mod cursor_integration;
-mod editor_quick_gen;
 mod db;
+mod editor_quick_gen;
+mod elevenlabs;
 mod ephemeral;
+mod fast_work;
+mod fast_work_export;
+mod global_shortcuts;
 mod google;
 mod http_api;
 mod job_queue;
+mod local_storage;
 mod menu;
-mod paths;
-mod quick_hotkeys;
-mod quick_setup_window;
-mod selection_capture;
-mod skins;
-mod playback_toast_window;
-mod toast_window;
-mod state;
-mod text_filters;
-mod voice_samples;
 mod minimax;
 mod minimax_options;
+mod minimax_subtitles;
+mod paradee;
+mod paths;
+mod playback_toast_window;
+mod plugins;
+mod portable_paths;
+mod quick_hotkeys;
+mod quick_setup_window;
+mod roleplay;
+mod selection_capture;
+mod skins;
+mod state;
+mod text_filters;
+mod toast_window;
+mod updater;
+mod usage;
+mod video_commands;
+mod video_export;
+mod video_library;
+mod video_template;
 mod voice_pack;
 mod voice_profiles;
+mod voice_samples;
 mod voicebox;
 mod voicebox_server;
-mod roleplay;
-mod chat;
-mod local_storage;
-mod audio_output_devices;
 mod webview_media_permissions;
-mod usage;
-mod minimax_subtitles;
-mod video_export;
-mod video_template;
-mod video_library;
-mod video_commands;
-mod portable_paths;
-mod fast_work;
-mod fast_work_export;
-mod updater;
 
 use std::sync::Arc;
 
-use tauri::Manager;
 use tauri::Emitter;
+use tauri::Manager;
 use tauri::RunEvent;
 
 pub fn run() {
@@ -121,6 +127,9 @@ fn run_full() {
             commands::write_text_file,
             commands::export_generation_to_path,
             commands::export_generation_mp4_to_path,
+            commands::cancel_generation_mp4_export,
+            commands::get_generation_subtitles,
+            commands::export_generation_subtitles,
             commands::copy_generation_mp4_to_clipboard,
             video_commands::list_video_templates,
             video_commands::get_video_template,
@@ -144,6 +153,7 @@ fn run_full() {
             commands::probe_google,
             commands::probe_voicebox,
             commands::probe_minimax,
+            commands::probe_elevenlabs,
             commands::open_quick_setup_window,
             commands::close_quick_setup_window,
             commands::test_quick_hotkey_preset,
@@ -182,6 +192,8 @@ fn run_full() {
             commands::sync_voicebox_profile_avatars,
             commands::minimax_health,
             commands::list_minimax_models,
+            commands::list_elevenlabs_models,
+            commands::list_elevenlabs_voices,
             commands::list_minimax_languages,
             commands::list_minimax_preset_voices,
             commands::list_minimax_cloned_voices,
@@ -238,6 +250,9 @@ fn run_full() {
             commands::delete_voice_avatar,
             commands::pick_avatar_image,
             commands::open_avatars_folder,
+            commands::preview_avatar_split,
+            commands::set_voice_avatar_mouth,
+            commands::render_avatar_mp4,
             commands::get_plugins,
             commands::install_plugin,
             commands::uninstall_plugin,
@@ -264,6 +279,7 @@ fn run_full() {
             roleplay::commands::roleplay_cancel_queue,
             roleplay::commands::roleplay_get_queue_progress,
             roleplay::commands::roleplay_regenerate_segment,
+            roleplay::commands::roleplay_delete_clip,
             roleplay::commands::roleplay_import_audio,
             roleplay::commands::roleplay_write_mix_wav,
             roleplay::commands::roleplay_export_mix,
@@ -305,7 +321,11 @@ fn run_full() {
                 let import_handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-                    match voice_pack::import_and_persist_profile_from_url(&import_state, &import_url).await
+                    match voice_pack::import_and_persist_profile_from_url(
+                        &import_state,
+                        &import_url,
+                    )
+                    .await
                     {
                         Ok(profile) => {
                             let _ = import_handle.emit("voice-pack:imported", &profile);
@@ -321,7 +341,9 @@ fn run_full() {
                 let conn = app_state.db.conn();
                 let max_age_ms = 7 * 24 * 3600 * 1000_i64;
                 match chat::db::cleanup_unsaved_older_than(&conn, max_age_ms) {
-                    Ok(n) if n > 0 => log::info!("chat cleanup on startup: deleted {n} unsaved sessions"),
+                    Ok(n) if n > 0 => {
+                        log::info!("chat cleanup on startup: deleted {n} unsaved sessions")
+                    }
                     Ok(_) => {}
                     Err(e) => log::warn!("chat cleanup on startup error: {e:#}"),
                 }

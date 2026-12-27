@@ -17,8 +17,7 @@ import { MINIMAX_LANGUAGE_CATALOG } from "../lib/minimaxLanguages";
 import type { MinimaxVoicesSection } from "./minimaxVoicesSections";
 import MinimaxVoiceClone from "./MinimaxVoiceClone";
 import MinimaxVoiceDesign from "./MinimaxVoiceDesign";
-import { minimaxDeleteVoice } from "../api/tauri";
-import MinimaxCloneVolumeControl from "./MinimaxCloneVolumeControl";
+import MinimaxClonedVoicesList from "./MinimaxClonedVoicesList";
 import { getMockMinimaxCatalog } from "../lib/mockUi";
 import { isMockUiMode } from "../lib/mockUi/isMockUiMode";
 import { useAppView } from "../context/AppViewContext";
@@ -160,7 +159,7 @@ export default function MinimaxVoicesView({
       </nav>
 
       <main className="flex-1 min-h-0 min-w-0 overflow-y-auto">
-        <div className="max-w-3xl mx-auto px-6 py-5 flex flex-col gap-6 text-sm">
+        <div className="max-w-6xl mx-auto px-6 py-5 flex flex-col gap-6 text-sm">
           {section === "cloning" && (
             <>
               <header className="flex flex-col gap-1">
@@ -178,71 +177,30 @@ export default function MinimaxVoicesView({
                 </p>
               )}
 
-              <MinimaxVoiceClone
-                model="speech-2.8-hd"
-                onCloned={(v) => {
-                  setCloned((prev) => [...prev.filter((c) => c.voice_id !== v.voice_id), v]);
-                  onSuccess?.(`Dodano głos „${v.name || v.voice_id}".`);
-                }}
-                onError={onError}
-              />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
+                <MinimaxVoiceClone
+                  model="speech-2.8-hd"
+                  onCloned={(v) => {
+                    setCloned((prev) => [...prev.filter((c) => c.voice_id !== v.voice_id), v]);
+                    onSuccess?.(`Dodano głos „${v.name || v.voice_id}".`);
+                  }}
+                  onError={onError}
+                />
 
-              <section className="flex flex-col gap-3 border-t border-border pt-5">
-                <h3 className="text-xs uppercase tracking-wide text-muted">
-                  Sklonowane głosy ({cloned.length})
-                </h3>
-                {cloned.length === 0 ? (
-                  <p className="text-xs text-muted">
-                    Brak sklonowanych głosów. Użyj formularza powyżej.
-                  </p>
-                ) : (
-                  <ul className="flex flex-col gap-2">
-                    {cloned.map((c) => (
-                      <li
-                        key={c.voice_id}
-                        className="border border-border rounded-md bg-panel2/40 p-3 flex flex-col gap-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium truncate">{c.name}</div>
-                            <div className="text-[10px] text-muted truncate">
-                              {c.voice_id} · {new Date(c.created_at * 1000).toLocaleString("pl-PL")}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-ghost text-[10px] text-red-300/90 shrink-0"
-                            onClick={() => {
-                              void (async () => {
-                                try {
-                                  await minimaxDeleteVoice(c.voice_id);
-                                  setCloned((prev) => prev.filter((x) => x.voice_id !== c.voice_id));
-                                  onSuccess?.(`Usunięto głos „${c.voice_id}" z konta MiniMax.`);
-                                } catch (e) {
-                                  onError(String(e));
-                                }
-                              })();
-                            }}
-                          >
-                            Usuń z API
-                          </button>
-                        </div>
-                        <MinimaxCloneVolumeControl
-                          voiceId={c.voice_id}
-                          presetVol={1}
-                          cloned={cloned}
-                          onClonedUpdated={(v) =>
-                            setCloned((prev) =>
-                              prev.map((x) => (x.voice_id === v.voice_id ? v : x)),
-                            )
-                          }
-                          onError={onError}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+                <MinimaxClonedVoicesList
+                  voices={cloned}
+                  onVolumeChange={(v) =>
+                    setCloned((prev) =>
+                      prev.map((x) => (x.voice_id === v.voice_id ? v : x)),
+                    )
+                  }
+                  onDeleted={(voiceId) =>
+                    setCloned((prev) => prev.filter((x) => x.voice_id !== voiceId))
+                  }
+                  onError={onError}
+                  onSuccess={onSuccess}
+                />
+              </div>
             </>
           )}
 

@@ -12,23 +12,25 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tower_http::cors::{Any, CorsLayer};
 
+use crate::app_settings::{
+    PROVIDER_ELEVENLABS, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_PARADEE, PROVIDER_VOICEBOX,
+};
 use crate::audio::AudioFormat;
-use crate::app_settings::{PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX};
 use crate::commands::{
     approve_generation_ids, create_folder_impl, delete_folder_impl, delete_folder_rule_impl,
-    do_archive, enqueue_request, list_folder_rules_impl, list_folders_impl,
-    minimax_clone_voice_impl, move_to_folder_impl, reject_generation_ids, rename_folder_impl,
-    sync_minimax_voices_impl, upsert_folder_rule_impl, GenerateReq,
+    do_archive, enqueue_request, generation_subtitles_path, list_folder_rules_impl,
+    list_folders_impl, minimax_clone_voice_impl, move_to_folder_impl, reject_generation_ids,
+    rename_folder_impl, sync_minimax_voices_impl, upsert_folder_rule_impl, GenerateReq,
 };
-use crate::db::STATUS_PENDING_APPROVAL;
 use crate::cursor_integration::{self, TtsHubExportedConfig};
+use crate::db::STATUS_PENDING_APPROVAL;
 use crate::db::{Folder, FolderRule, FolderRuleInput, Generation};
 use crate::google::VOICES;
 use crate::minimax::MinimaxClient;
 use crate::state::AppState;
 use crate::text_filters::{self, TextFilterPreset};
-use crate::voice_samples;
 use crate::voice_pack;
+use crate::voice_samples;
 use crate::voicebox::{VoiceBoxHistoryQuery, VoiceBoxProfileCreate};
 
 type AppArc = Arc<AppState>;
@@ -90,7 +92,10 @@ pub async fn serve(state: AppArc, app_handle: AppHandle) -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/voicebox/health", get(voicebox_health))
-        .route("/voicebox/profiles", get(voicebox_profiles).post(voicebox_create_profile_http))
+        .route(
+            "/voicebox/profiles",
+            get(voicebox_profiles).post(voicebox_create_profile_http),
+        )
         .route(
             "/voicebox/profiles/:id",
             get(voicebox_get_profile_http)
@@ -126,6 +131,7 @@ pub async fn serve(state: AppArc, app_handle: AppHandle) -> Result<()> {
         )
         .route("/folder-rules/:id", delete(folder_rules_delete_http))
         .route("/audio/:id", get(audio))
+        .route("/audio/:id/subtitles/:format", get(audio_subtitles))
         .route("/jobs", get(jobs_list))
         .route("/jobs/approve", post(jobs_approve))
         .route("/jobs/reject", post(jobs_reject))
@@ -137,7 +143,10 @@ pub async fn serve(state: AppArc, app_handle: AppHandle) -> Result<()> {
         .route("/minimax/sync-voices", post(minimax_sync_voices_http))
         .route("/minimax/clone-voice", post(minimax_clone_voice_http))
         .route("/minimax/voice-design", post(minimax_voice_design_http))
-        .route("/minimax/voices/:voice_id", delete(minimax_delete_voice_http))
+        .route(
+            "/minimax/voices/:voice_id",
+            delete(minimax_delete_voice_http),
+        )
         .route("/minimax/languages", get(minimax_languages_http))
         .route("/minimax/upload-text", post(minimax_upload_text_http))
         .route("/text/filter", post(text_filter))
@@ -162,7 +171,10 @@ pub async fn serve(state: AppArc, app_handle: AppHandle) -> Result<()> {
             get(soundboard_slot_audio),
         )
         // === chat-window extension (2026-06-06) ===
-        .route("/chat/sessions", get(chat_list_sessions_http).post(chat_create_session_http))
+        .route(
+            "/chat/sessions",
+            get(chat_list_sessions_http).post(chat_create_session_http),
+        )
         .route(
             "/chat/sessions/:id",
             get(chat_get_session_http)
@@ -173,7 +185,10 @@ pub async fn serve(state: AppArc, app_handle: AppHandle) -> Result<()> {
             "/chat/sessions/:id/messages",
             get(chat_list_messages_http).post(chat_add_message_http),
         )
-        .route("/chat/sessions/:id/replay/:message_id", post(chat_replay_message_http))
+        .route(
+            "/chat/sessions/:id/replay/:message_id",
+            post(chat_replay_message_http),
+        )
         .route("/chat/sources", get(chat_list_sources_http))
         // === local per-provider usage counter (2026-06-07) ===
         // NOTE: deliberately NO /usage/remaining endpoint — MiniMax API has no
@@ -338,10 +353,7 @@ async fn voicebox_delete_history_http(
 //
 // We deliberately do NOT expose /usage/remaining — there is no real
 // upstream signal to read. See the IMPORTANT block in src-tauri/src/minimax.rs.
-async fn usage_http(
-    State(state): State<AppArc>,
-    Query(q): Query<UsageQuery>,
-) -> Response {
+async fn usage_http(State(state): State<AppArc>, Query(q): Query<UsageQuery>) -> Response {
     let now = chrono::Utc::now().timestamp();
     // `window` is reserved for future use; the only window we have right now
     // is 24h. We accept the param and validate it lightly so we can extend
@@ -355,17 +367,26 @@ async fn usage_http(
         }
     }
 
-    if let Some(provider) = q.provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(provider) = q
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         // Single-provider mode.
         let p_norm = provider.to_ascii_lowercase();
         if !matches!(
             p_norm.as_str(),
-            PROVIDER_GOOGLE | PROVIDER_VOICEBOX | PROVIDER_MINIMAX
+            PROVIDER_GOOGLE
+                | PROVIDER_VOICEBOX
+                | PROVIDER_MINIMAX
+                | PROVIDER_PARADEE
+                | PROVIDER_ELEVENLABS
         ) {
             return json_err(
                 StatusCode::BAD_REQUEST,
                 format!(
-                    "unknown provider '{provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX})"
+                    "unknown provider '{provider}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX}, {PROVIDER_PARADEE}, {PROVIDER_ELEVENLABS})"
                 ),
             );
         }
@@ -700,9 +721,12 @@ async fn minimax_clone_voice_http(
         .model
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "minimax:speech-2.8-hd".to_string());
-    let preview_text = body.preview_text.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        "Szanowni państwo, witam w kolejnym odcinku kulinarnej podróży.".to_string()
-    });
+    let preview_text = body
+        .preview_text
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            "Szanowni państwo, witam w kolejnym odcinku kulinarnej podróży.".to_string()
+        });
     match minimax_clone_voice_impl(
         &state,
         source_path,
@@ -757,11 +781,29 @@ async fn minimax_voice_design_http(
 async fn minimax_delete_voice_http(
     State(state): State<AppArc>,
     Path(voice_id): Path<String>,
+    Query(params): Query<MinimaxDeleteVoiceQuery>,
 ) -> Response {
-    match state.minimax.delete_voice(&voice_id).await {
-        Ok(()) => Json(serde_json::json!({ "ok": true, "voice_id": voice_id })).into_response(),
+    let voice_type = params.voice_type.trim();
+    if voice_type.is_empty() {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "missing required query parameter: voice_type (voice_cloning | voice_generation)"
+                .to_string(),
+        );
+    }
+    match state.minimax.delete_voice(&voice_id, voice_type).await {
+        Ok(()) => {
+            Json(serde_json::json!({ "ok": true, "voice_id": voice_id, "voice_type": voice_type }))
+                .into_response()
+        }
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct MinimaxDeleteVoiceQuery {
+    #[serde(default)]
+    voice_type: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -816,6 +858,8 @@ async fn providers_enabled(State(state): State<AppArc>) -> Response {
             let mut list: Vec<String> = [
                 PROVIDER_MINIMAX,
                 PROVIDER_VOICEBOX,
+                PROVIDER_PARADEE,
+                PROVIDER_ELEVENLABS,
                 PROVIDER_GOOGLE,
             ]
             .iter()
@@ -828,14 +872,12 @@ async fn providers_enabled(State(state): State<AppArc>) -> Response {
                 list = vec![
                     PROVIDER_MINIMAX.to_string(),
                     PROVIDER_VOICEBOX.to_string(),
+                    PROVIDER_PARADEE.to_string(),
+                    PROVIDER_ELEVENLABS.to_string(),
                     PROVIDER_GOOGLE.to_string(),
                 ];
             }
-            let def = s
-                .cursor_integration
-                .provider
-                .trim()
-                .to_ascii_lowercase();
+            let def = s.cursor_integration.provider.trim().to_ascii_lowercase();
             (list, def)
         }
         Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -848,9 +890,9 @@ async fn providers_enabled(State(state): State<AppArc>) -> Response {
 }
 
 /// Resolve effective provider for a generate request:
-    // 1) jeśli request podał `provider`, użyj go po normalizacji,
-    // 2) w przeciwnym razie weź `cursor_integration.provider`.
-    /// Zwraca `Err(msg)` gdy provider nieznany albo wyłączony w Quick Setup.
+// 1) jeśli request podał `provider`, użyj go po normalizacji,
+// 2) w przeciwnym razie weź `cursor_integration.provider`.
+/// Zwraca `Err(msg)` gdy provider nieznany albo wyłączony w Quick Setup.
 fn validate_provider_for_request(state: &AppArc, req: &GenerateReq) -> Result<(), String> {
     let settings = state.settings.read().map_err(|e| e.to_string())?;
     let eff = req
@@ -859,19 +901,28 @@ fn validate_provider_for_request(state: &AppArc, req: &GenerateReq) -> Result<()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| settings.cursor_integration.provider.trim().to_ascii_lowercase());
+        .unwrap_or_else(|| {
+            settings
+                .cursor_integration
+                .provider
+                .trim()
+                .to_ascii_lowercase()
+        });
 
-    let allowed = [PROVIDER_GOOGLE, PROVIDER_VOICEBOX, PROVIDER_MINIMAX];
+    let allowed = [
+        PROVIDER_GOOGLE,
+        PROVIDER_VOICEBOX,
+        PROVIDER_MINIMAX,
+        PROVIDER_PARADEE,
+        PROVIDER_ELEVENLABS,
+    ];
     if !allowed.contains(&eff.as_str()) {
         return Err(format!(
-            "unknown provider '{eff}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX})"
+            "unknown provider '{eff}' (allowed: {PROVIDER_GOOGLE}, {PROVIDER_VOICEBOX}, {PROVIDER_MINIMAX}, {PROVIDER_PARADEE}, {PROVIDER_ELEVENLABS})"
         ));
     }
     if !settings.is_provider_enabled(&eff) {
-        let available: Vec<String> = settings
-            .enabled_provider_set()
-            .into_iter()
-            .collect();
+        let available: Vec<String> = settings.enabled_provider_set().into_iter().collect();
         return Err(format!(
             "provider '{eff}' is not configured (Quick Setup wyłączył tego providera); available: [{}]",
             available.join(", ")
@@ -910,7 +961,12 @@ async fn history(State(state): State<AppArc>, Query(q): Query<HistoryQuery>) -> 
             Some("__none__") => state.db.list_generations_in_folder(None),
             Some(fid) => state.db.list_generations_in_folder(Some(fid)),
         },
-        _ => return json_err(StatusCode::BAD_REQUEST, "scope must be session|archive|bots"),
+        _ => {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "scope must be session|archive|bots",
+            )
+        }
     };
     match res {
         Ok(list) => Json::<Vec<Generation>>(list).into_response(),
@@ -1272,9 +1328,7 @@ async fn soundboard_slot_audio(
         }
     };
     let mime = mime_for_path(&path);
-    let range = headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok());
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     audio_bytes_response(bytes, mime, range)
 }
 
@@ -1331,6 +1385,70 @@ async fn audio(
     audio_bytes_response(bytes, mime, range)
 }
 
+// === Subtitle HTTP endpoint (2026-09-09) ===
+//
+// `GET /audio/:id/subtitles/:format` returns the per-generation subtitle
+// sidecar as SRT (universal players, DAWs) or raw JSON (portable, reparse
+// on the client). The sidecar on disk is authoritative; this route is a
+// thin convenience for bots/scripts/cURL + the Composer's `Zapisz SRT`
+// button (which now has an HTTP fallback if the Tauri dialog flow ever
+// stops working).
+//
+// `:format` is one of {`srt`, `json`}. Anything else → 400.
+async fn audio_subtitles(
+    State(state): State<AppArc>,
+    Path((id, format)): Path<(String, String)>,
+) -> Response {
+    let format = format.to_ascii_lowercase();
+    let path = match generation_subtitles_path(&state, &id) {
+        Some(p) => p,
+        None => {
+            return json_err(
+                StatusCode::NOT_FOUND,
+                "no subtitle sidecar for this generation",
+            )
+        }
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            return json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("read failed: {e}"),
+            )
+        }
+    };
+    match format.as_str() {
+        "json" => {
+            // Raw sidecar is already JSON. Forward bytes verbatim.
+            ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        }
+        "srt" => {
+            // Re-parse the JSON sidecar and re-emit as SRT. This guards against
+            // a half-written sidecar (JSON succeeded, SRT didn't) and also
+            // normalizes whatever's on disk.
+            let parsed = crate::minimax_subtitles::parse_minimax_subtitles(&bytes);
+            match parsed {
+                Ok(words) => {
+                    let words = crate::minimax_subtitles::merge_subwords_to_words(&words);
+                    let srt = crate::minimax_subtitles::format_srt(&words);
+                    (
+                        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                        srt.into_bytes(),
+                    )
+                        .into_response()
+                }
+                Err(_) => {
+                    // Fall back to the raw sidecar bytes if parsing fails —
+                    // better than 500 for a missing JSON file.
+                    ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+                }
+            }
+        }
+        _ => json_err(StatusCode::BAD_REQUEST, "format must be one of: srt, json"),
+    }
+}
+
 // ============================================================================
 // chat-window HTTP handlers (2026-06-06)
 // ============================================================================
@@ -1346,7 +1464,12 @@ async fn chat_create_session_http(
     Json(req): Json<CreateSessionReq>,
 ) -> Response {
     let conn = state.db.conn();
-    match crate::chat::db::create_session(&conn, &req.source, req.title.as_deref(), req.metadata.as_ref()) {
+    match crate::chat::db::create_session(
+        &conn,
+        &req.source,
+        req.title.as_deref(),
+        req.metadata.as_ref(),
+    ) {
         Ok(s) => Json(s).into_response(),
         Err(e) => chat_err(e),
     }
@@ -1357,20 +1480,14 @@ async fn chat_list_sessions_http(
     Query(q): Query<ChatListQuery>,
 ) -> Response {
     let conn = state.db.conn();
-    match crate::chat::db::list_sessions(
-        &conn,
-        q.source.as_deref(),
-        q.saved_only.unwrap_or(false),
-    ) {
+    match crate::chat::db::list_sessions(&conn, q.source.as_deref(), q.saved_only.unwrap_or(false))
+    {
         Ok(s) => Json(s).into_response(),
         Err(e) => chat_err(e),
     }
 }
 
-async fn chat_get_session_http(
-    State(state): State<AppArc>,
-    Path(id): Path<String>,
-) -> Response {
+async fn chat_get_session_http(State(state): State<AppArc>, Path(id): Path<String>) -> Response {
     let conn = state.db.conn();
     match crate::chat::db::get_session(&conn, &id) {
         Ok(Some(s)) => Json(s).into_response(),
@@ -1391,10 +1508,7 @@ async fn chat_update_session_http(
     }
 }
 
-async fn chat_delete_session_http(
-    State(state): State<AppArc>,
-    Path(id): Path<String>,
-) -> Response {
+async fn chat_delete_session_http(State(state): State<AppArc>, Path(id): Path<String>) -> Response {
     let conn = state.db.conn();
     match crate::chat::db::delete_session(&conn, &id) {
         Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
@@ -1402,10 +1516,7 @@ async fn chat_delete_session_http(
     }
 }
 
-async fn chat_list_messages_http(
-    State(state): State<AppArc>,
-    Path(id): Path<String>,
-) -> Response {
+async fn chat_list_messages_http(State(state): State<AppArc>, Path(id): Path<String>) -> Response {
     let conn = state.db.conn();
     match crate::chat::db::list_messages(&conn, &id) {
         Ok(m) => Json(m).into_response(),

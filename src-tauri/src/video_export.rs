@@ -1,14 +1,17 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 
 use crate::audio::ensure_ffmpeg;
 use crate::minimax_subtitles::{
-    estimate_word_timings_from_text, expand_sentences_to_words, parse_minimax_subtitles_with_duration,
-    write_karaoke_ass_with_layout, KaraokeAssLayout, KaraokeScrollMode, TimedWord,
+    apply_timings_to_source_text, estimate_word_timings_from_text,
+    parse_minimax_subtitles_with_duration, write_karaoke_ass_with_layout, KaraokeAssLayout,
+    KaraokeScrollMode, TimedWord,
 };
 use crate::video_template::{VideoLayer, VideoRect, VideoTemplate};
 
@@ -16,7 +19,6 @@ use crate::video_template::{VideoLayer, VideoRect, VideoTemplate};
 pub const WHATSAPP_VIDEO_SIZE: u32 = 720;
 
 const COVER_MAX_KARAOKE: u32 = 380;
-const COVER_MAX_STATIC: u32 = 480;
 const FOOTER_PAD: u32 = 18;
 const BG_COLOR: &str = "0x12141a";
 /// Constant frame rate for still+karaoke. `r=1` made `-shortest` overshoot (often ~1 min of silence).
@@ -53,7 +55,6 @@ pub enum DecorativeLayerSpec {
     },
     Shape {
         rect: VideoRect,
-        shape_kind: String,
         fill: String,
         stroke: String,
         stroke_width: u32,
@@ -62,7 +63,6 @@ pub enum DecorativeLayerSpec {
     CustomText {
         rect: VideoRect,
         text: String,
-        font_name: String,
         font_size: u32,
         color: String,
         background: bool,
@@ -70,8 +70,6 @@ pub enum DecorativeLayerSpec {
         background_opacity: f32,
         align: String,
         vertical_align: String,
-        bold: bool,
-        italic: bool,
     },
     /// Animated short video loop (MP4/WebM) overlaid on top of the cover.
     /// `path` points to a user-picked file or to a bundled Tauri resource
@@ -82,6 +80,16 @@ pub enum DecorativeLayerSpec {
         rect: VideoRect,
         rotation_speed: f32,
         opacity: f32,
+    },
+    /// Animated avatar cover overlay. A pre-rendered MP4 produced by
+    /// `avatar_layer::pre_render_avatar_overlay` is composited into the
+    /// `cover_rect` with the layer's `objectFit`. No rotation, no karaoke
+    /// compositing — that already lives on the parent template.
+    /// Used when `Cover { mode: "animated_avatar", .. }` is selected.
+    CoverOverlay {
+        path: PathBuf,
+        rect: VideoRect,
+        object_fit: String,
     },
 }
 
@@ -114,6 +122,13 @@ pub struct ShareVideoExportOptions {
     pub karaoke_font_size: Option<u32>,
     pub karaoke_rect: Option<VideoRect>,
     pub karaoke_scroll_mode: String,
+    pub karaoke_font_name: String,
+    pub karaoke_primary_color: String,
+    pub karaoke_highlight_color: String,
+    pub karaoke_background_color: String,
+    pub karaoke_background_opacity: f32,
+    pub karaoke_outline: u32,
+    pub karaoke_highlight_mode: String,
     pub footer_rect: Option<VideoRect>,
     pub footer_font_size: u32,
     pub footer_align: String,
@@ -122,14 +137,14 @@ pub struct ShareVideoExportOptions {
     /// Static fallback title when karaoke subtitles are unavailable.
     pub title_lines: Vec<String>,
     pub subtitle_json: Option<PathBuf>,
-    /// Used when subtitle JSON is missing or unparsable (MiniMax fallback).
-    pub fallback_karaoke_text: Option<String>,
-    pub audio_path: PathBuf,
+    /// Canonical text displayed by karaoke. Subtitle JSON supplies timing only.
+    pub karaoke_text: Option<String>,
     pub footer_line: Option<String>,
     pub watermark_text: String,
     pub watermark_logo: Option<PathBuf>,
     pub export_id: Option<String>,
     pub progress: Option<Arc<dyn Fn(Mp4ExportProgress) + Send + Sync>>,
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for ShareVideoExportOptions {
@@ -150,6 +165,13 @@ impl Default for ShareVideoExportOptions {
             karaoke_font_size: None,
             karaoke_rect: None,
             karaoke_scroll_mode: "classic".to_string(),
+            karaoke_font_name: "Arial".to_string(),
+            karaoke_primary_color: "#A8B0C0".to_string(),
+            karaoke_highlight_color: "#FFD700".to_string(),
+            karaoke_background_color: "#000000".to_string(),
+            karaoke_background_opacity: 0.55,
+            karaoke_outline: 3,
+            karaoke_highlight_mode: "smooth".to_string(),
             footer_rect: None,
             footer_font_size: 18,
             footer_align: "center".to_string(),
@@ -157,13 +179,53 @@ impl Default for ShareVideoExportOptions {
             watermark_opacity: 0.38,
             title_lines: Vec::new(),
             subtitle_json: None,
-            fallback_karaoke_text: None,
-            audio_path: PathBuf::new(),
+            karaoke_text: None,
             footer_line: None,
             watermark_text: "TTS Hub".to_string(),
             watermark_logo: None,
             export_id: None,
             progress: None,
+            cancel: None,
+        }
+    }
+}
+
+static ACTIVE_EXPORTS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+
+fn active_exports() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    ACTIVE_EXPORTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn begin_mp4_export(id: &str) -> Arc<AtomicBool> {
+    let token = Arc::new(AtomicBool::new(false));
+    if let Ok(mut exports) = active_exports().lock() {
+        if let Some(previous) = exports.insert(id.to_string(), token.clone()) {
+            previous.store(true, Ordering::SeqCst);
+        }
+    }
+    token
+}
+
+pub fn cancel_mp4_export(id: &str) -> bool {
+    active_exports()
+        .lock()
+        .ok()
+        .and_then(|exports| exports.get(id).cloned())
+        .map(|token| {
+            token.store(true, Ordering::SeqCst);
+            true
+        })
+        .unwrap_or(false)
+}
+
+pub fn finish_mp4_export(id: &str, token: &Arc<AtomicBool>) {
+    if let Ok(mut exports) = active_exports().lock() {
+        if exports
+            .get(id)
+            .map(|active| Arc::ptr_eq(active, token))
+            .unwrap_or(false)
+        {
+            exports.remove(id);
         }
     }
 }
@@ -267,11 +329,30 @@ pub fn share_opts_from_template(
 /// Wrapped in `Arc` so it can be moved into `spawn_blocking` threads.
 pub type VideoPathResolver = std::sync::Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
+/// Resolve both user-selected files and resources shipped in the Tauri bundle.
+pub fn bundled_video_resolver(app: &tauri::AppHandle) -> VideoPathResolver {
+    use tauri::Manager;
+    let resource_dir = app.path().resource_dir().ok();
+    std::sync::Arc::new(move |path| resolve_video_file(path, resource_dir.as_deref()))
+}
+
+fn resolve_video_file(path: &str, resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let path = PathBuf::from(path);
+    if path.is_file() {
+        return Some(path);
+    }
+    let root = resource_dir?;
+    [root.join(&path), root.join("resources").join(&path)]
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+}
+
 pub fn apply_template_to_opts(
     opts: &mut ShareVideoExportOptions,
     template: &VideoTemplate,
     resolve_video: Option<&VideoPathResolver>,
-) {
+    cover_overlay_path: Option<&Path>,
+) -> Result<(), String> {
     let (
         w,
         h,
@@ -300,12 +381,18 @@ pub fn apply_template_to_opts(
         .map(hex_to_ffmpeg_color);
     opts.bg_gradient_kind = template.canvas.background_mode.clone();
     opts.bg_gradient_angle = template.canvas.background_angle;
-    opts.cover_rect = cover_rect;
     opts.karaoke_enabled = karaoke_enabled;
     opts.karaoke_margin_v = karaoke_margin_v;
     opts.karaoke_font_size = karaoke_font_size;
     opts.karaoke_rect = None;
     opts.karaoke_scroll_mode = "classic".to_string();
+    opts.karaoke_font_name = "Arial".to_string();
+    opts.karaoke_primary_color = "#A8B0C0".to_string();
+    opts.karaoke_highlight_color = "#FFD700".to_string();
+    opts.karaoke_background_color = "#000000".to_string();
+    opts.karaoke_background_opacity = 0.55;
+    opts.karaoke_outline = 3;
+    opts.karaoke_highlight_mode = "smooth".to_string();
     opts.footer_rect = footer_rect;
     opts.footer_font_size = footer_font_size;
     opts.footer_align = footer_align;
@@ -313,6 +400,50 @@ pub fn apply_template_to_opts(
     opts.watermark_opacity = watermark_opacity;
     opts.cover_object_fit = "contain".to_string();
     opts.decorative_layers.clear();
+
+    // Detect the visible CoverLayer's mode and rect once. Animated
+    // avatars replace the static cover image — the pre-rendered MP4 is
+    // composited as a decorative overlay (CoverOverlay) instead, so we
+    // must clear `opts.cover_rect` to stop `build_cover_base_with_bg`
+    // from drawing the profile image underneath the animation.
+    let cover_layer_info: Option<(&str, &VideoRect, &str)> =
+        template.layers.iter().find_map(|l| match l {
+            VideoLayer::Cover {
+                visible: true,
+                rect,
+                mode,
+                object_fit,
+                ..
+            } => Some((mode.as_str(), rect, object_fit.as_str())),
+            _ => None,
+        });
+    let is_animated_cover = cover_layer_info
+        .map(|(mode, _, _)| mode == "animated_avatar")
+        .unwrap_or(false);
+
+    // If we are exporting an animated-avatar cover, the pre-rendered MP4
+    // overlay takes the cover slot — clear the rect so ffmpeg doesn't
+    // double up with the static cover image.
+    opts.cover_rect = if is_animated_cover { None } else { cover_rect };
+
+    // If the template requested an animated avatar cover and the caller
+    // pre-rendered the overlay MP4, register it as a CoverOverlay layer.
+    // The actual file must already exist (we validate before passing it
+    // here so the renderer doesn't have to second-guess it).
+    if is_animated_cover {
+        if let (Some(overlay_path), Some((_, rect, object_fit))) =
+            (cover_overlay_path, cover_layer_info)
+        {
+            if overlay_path.is_file() {
+                opts.decorative_layers
+                    .push(DecorativeLayerSpec::CoverOverlay {
+                        path: overlay_path.to_path_buf(),
+                        rect: *rect,
+                        object_fit: object_fit.to_string(),
+                    });
+            }
+        }
+    }
 
     for layer in &template.layers {
         match layer {
@@ -327,10 +458,24 @@ pub fn apply_template_to_opts(
                 visible: true,
                 rect,
                 scroll_mode,
+                font_name,
+                primary_color,
+                highlight_color,
+                background_color,
+                background_opacity,
+                outline,
+                highlight_mode,
                 ..
             } => {
                 opts.karaoke_rect = Some(*rect);
                 opts.karaoke_scroll_mode = scroll_mode.clone();
+                opts.karaoke_font_name = font_name.clone();
+                opts.karaoke_primary_color = primary_color.clone();
+                opts.karaoke_highlight_color = highlight_color.clone();
+                opts.karaoke_background_color = background_color.clone();
+                opts.karaoke_background_opacity = *background_opacity;
+                opts.karaoke_outline = *outline;
+                opts.karaoke_highlight_mode = highlight_mode.clone();
             }
             VideoLayer::Image {
                 visible: true,
@@ -353,7 +498,6 @@ pub fn apply_template_to_opts(
             VideoLayer::Shape {
                 visible: true,
                 rect,
-                shape_kind,
                 fill,
                 stroke,
                 stroke_width,
@@ -362,7 +506,6 @@ pub fn apply_template_to_opts(
             } => {
                 opts.decorative_layers.push(DecorativeLayerSpec::Shape {
                     rect: *rect,
-                    shape_kind: shape_kind.clone(),
                     fill: fill.clone(),
                     stroke: stroke.clone(),
                     stroke_width: *stroke_width,
@@ -373,7 +516,6 @@ pub fn apply_template_to_opts(
                 visible: true,
                 rect,
                 text,
-                font_name,
                 font_size,
                 color,
                 background,
@@ -381,24 +523,20 @@ pub fn apply_template_to_opts(
                 background_opacity,
                 align,
                 vertical_align,
-                bold,
-                italic,
                 ..
             } => {
-                opts.decorative_layers.push(DecorativeLayerSpec::CustomText {
-                    rect: *rect,
-                    text: text.clone(),
-                    font_name: font_name.clone(),
-                    font_size: *font_size,
-                    color: color.clone(),
-                    background: *background,
-                    background_color: background_color.clone(),
-                    background_opacity: *background_opacity,
-                    align: align.clone(),
-                    vertical_align: vertical_align.clone(),
-                    bold: *bold,
-                    italic: *italic,
-                });
+                opts.decorative_layers
+                    .push(DecorativeLayerSpec::CustomText {
+                        rect: *rect,
+                        text: text.clone(),
+                        font_size: *font_size,
+                        color: color.clone(),
+                        background: *background,
+                        background_color: background_color.clone(),
+                        background_opacity: *background_opacity,
+                        align: align.clone(),
+                        vertical_align: vertical_align.clone(),
+                    });
             }
             VideoLayer::VideoLoop {
                 visible: true,
@@ -416,22 +554,24 @@ pub fn apply_template_to_opts(
                 } else {
                     None
                 };
-                if let Some(rp) = resolved {
-                    if rp.is_file() {
-                        opts.decorative_layers.push(DecorativeLayerSpec::VideoLoop {
-                            path: rp,
-                            rect: *rect,
-                            rotation_speed: *rotation_speed,
-                            opacity: *opacity,
-                        });
-                    }
-                }
+                let rp = resolved.filter(|p| p.is_file()).ok_or_else(|| {
+                    format!("Nie znaleziono pliku animowanego banera: {path}. Wybierz ponownie plik animacji w ustawieniach warstwy.")
+                })?;
+                opts.decorative_layers.push(DecorativeLayerSpec::VideoLoop {
+                    path: rp,
+                    rect: *rect,
+                    rotation_speed: *rotation_speed,
+                    opacity: *opacity,
+                });
             }
             _ => {}
         }
     }
 
-    if let Some(VideoLayer::Footer { template: footer_tpl, .. }) = template
+    if let Some(VideoLayer::Footer {
+        template: footer_tpl,
+        ..
+    }) = template
         .layers
         .iter()
         .find(|l| matches!(l, VideoLayer::Footer { visible: true, .. }))
@@ -449,6 +589,7 @@ pub fn apply_template_to_opts(
             opts.watermark_text = text.clone();
         }
     }
+    Ok(())
 }
 
 fn parse_rgb(hex: &str) -> (u8, u8, u8) {
@@ -514,9 +655,7 @@ fn background_source_filter(
     angle: u32,
     duration_secs: Option<&str>,
 ) -> String {
-    let dur = duration_secs
-        .map(|d| format!(":d={d}"))
-        .unwrap_or_default();
+    let dur = duration_secs.map(|d| format!(":d={d}")).unwrap_or_default();
     if let Some(to) = color_to.filter(|_| uses_gradient_bg(kind, color_to)) {
         let (r0, g0, b0) = parse_rgb(color);
         let (r1, g1, b1) = parse_rgb(to);
@@ -532,6 +671,7 @@ fn background_source_filter(
     }
 }
 
+#[cfg(test)]
 fn build_cover_base(
     w: u32,
     h: u32,
@@ -579,7 +719,9 @@ fn build_cover_base_with_bg(
             r.x, r.y
         )
     } else {
-        let cover_max = COVER_MAX_KARAOKE.min(w.saturating_sub(80)).min(h.saturating_sub(220));
+        let cover_max = COVER_MAX_KARAOKE
+            .min(w.saturating_sub(80))
+            .min(h.saturating_sub(220));
         let scale = cover_scale_filter(object_fit, cover_max, cover_max);
         format!(
             "{vbase};\
@@ -659,13 +801,8 @@ pub fn export_still_video_with_audio(
     };
     emit_progress(opts, "render", 0.05, "Przygotowuję napisy…");
 
-    let (filter, out_label, extra_inputs) = build_render_filter(
-        w,
-        h,
-        karaoke.as_deref(),
-        opts,
-        duration_secs.as_deref(),
-    );
+    let (filter, out_label, extra_inputs) =
+        build_render_filter(w, h, karaoke.as_deref(), opts, duration_secs.as_deref());
 
     if let Some(logo) = opts.watermark_logo.as_ref().filter(|p| p.is_file()) {
         return export_with_logo_overlay(
@@ -767,9 +904,8 @@ fn append_decorative_layers(
             DecorativeLayerSpec::CustomText { .. } => {
                 step += 1;
                 let next = format!("vtext{step}");
-                let (font, _) = default_drawtext_font().unwrap_or_else(|| {
-                    ("Arial".to_string(), false)
-                });
+                let (font, _) =
+                    default_drawtext_font().unwrap_or_else(|| ("Arial".to_string(), false));
                 let filter = custom_text_drawtext_filter(spec, &font);
                 chain.push_str(&format!(";[{last}]{filter}[{next}]"));
                 *last = next;
@@ -866,6 +1002,37 @@ fn append_decorative_layers(
                 ));
                 *last = next;
             }
+            DecorativeLayerSpec::CoverOverlay {
+                path,
+                rect,
+                object_fit,
+            } => {
+                if rect.width < 4 || rect.height < 4 {
+                    continue;
+                }
+                step += 1;
+                let input_idx = 2 + extra_inputs.len() as u32;
+                extra_inputs.push(ExtraInput {
+                    path: path.clone(),
+                    kind: ExtraInputKind::Video,
+                });
+                let scaled_l = format!("vco_scaled{step}");
+                let next = format!("vcover{step}");
+                let scale = cover_scale_filter(object_fit, rect.width, rect.height);
+                let overlay_end = if pin_shortest { ":shortest=1" } else { "" };
+                // Mirror the bundled `tshub_baner.mp4` strategy: normalise
+                // the framerate and rewrite PTS so the loop seam never
+                // shows a visible jump on the animated avatar cover. The
+                // overlay is full-opacity (no colourchannelmixer) and
+                // static — rotation_speed is intentionally absent.
+                chain.push_str(&format!(
+                    ";[{input_idx}:v]{scale},format=rgba,setsar=1,fps={fps},setpts=N/({fps}*TB)[{scaled_l}];\
+                     [{last}][{scaled_l}]overlay={}:{}:format=auto{overlay_end}[{next}]",
+                    rect.x, rect.y,
+                    fps = VIDEO_FPS,
+                ));
+                *last = next;
+            }
         }
     }
 
@@ -900,10 +1067,7 @@ fn build_render_filter(
     );
 
     if let Some(ass_path) = ass {
-        chain.push_str(&format!(
-            ";[{last}]{}[vsubs]",
-            ass_filter(ass_path)
-        ));
+        chain.push_str(&format!(";[{last}]{}[vsubs]", ass_filter(ass_path)));
         last = "vsubs".to_string();
     } else if let Some((font, _bold)) = default_drawtext_font() {
         let title_filters = static_title_drawtext_filters(&opts.title_lines, h, &font);
@@ -917,7 +1081,14 @@ fn build_render_filter(
         if let Some(footer) = opts.footer_line.as_deref().filter(|s| !s.is_empty()) {
             chain.push_str(&format!(
                 ";[{last}]{}[vfoot]",
-                footer_drawtext_filter(footer, h, &font, opts.footer_rect.as_ref(), opts.footer_font_size, &opts.footer_align)
+                footer_drawtext_filter(
+                    footer,
+                    h,
+                    &font,
+                    opts.footer_rect.as_ref(),
+                    opts.footer_font_size,
+                    &opts.footer_align
+                )
             ));
             last = "vfoot".to_string();
         }
@@ -1022,7 +1193,10 @@ fn normalize_hex_color(input: &str, fallback: &str) -> String {
     if s.is_empty() {
         return fallback.to_string();
     }
-    s = s.trim_start_matches('#').trim_start_matches("0x").trim_start_matches("0X");
+    s = s
+        .trim_start_matches('#')
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
     if s.len() >= 6 && s.is_ascii() && s[..6].chars().all(|c| c.is_ascii_hexdigit()) {
         return format!("0x{}", &s[..6]);
     }
@@ -1217,19 +1391,29 @@ fn emit_progress_with_eta(
     }
 }
 
-fn resolve_karaoke_words(opts: &ShareVideoExportOptions, audio_duration_ms: u64) -> Option<Vec<TimedWord>> {
+fn resolve_karaoke_words(
+    opts: &ShareVideoExportOptions,
+    audio_duration_ms: u64,
+) -> Option<Vec<TimedWord>> {
+    let text = opts.karaoke_text.as_deref()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+
     if let Some(json_path) = opts.subtitle_json.as_ref().filter(|p| p.is_file()) {
         if let Ok(bytes) = std::fs::read(json_path) {
-            if let Ok(words) =
+            if let Ok(timings) =
                 parse_minimax_subtitles_with_duration(&bytes, Some(audio_duration_ms))
             {
-                return Some(expand_sentences_to_words(words));
+                let words = apply_timings_to_source_text(text, &timings);
+                if !words.is_empty() {
+                    return Some(words);
+                }
             }
         }
     }
 
-    let text = opts.fallback_karaoke_text.as_deref()?.trim();
-    if text.is_empty() || audio_duration_ms == 0 {
+    if audio_duration_ms == 0 {
         return None;
     }
     Some(estimate_word_timings_from_text(text, audio_duration_ms))
@@ -1259,6 +1443,13 @@ fn prepare_karaoke_ass(
             play_res_x: opts.width,
             play_res_y: opts.height,
             font_size,
+            font_name: opts.karaoke_font_name.clone(),
+            primary_color: opts.karaoke_primary_color.clone(),
+            highlight_color: opts.karaoke_highlight_color.clone(),
+            background_color: opts.karaoke_background_color.clone(),
+            background_opacity: opts.karaoke_background_opacity,
+            outline: opts.karaoke_outline,
+            highlight_mode: opts.karaoke_highlight_mode.clone(),
             margin_v,
             clip: opts.karaoke_rect.map(|r| (r.x, r.y, r.width, r.height)),
             scroll_mode: KaraokeScrollMode::parse(&opts.karaoke_scroll_mode),
@@ -1306,7 +1497,9 @@ fn export_with_logo_overlay(
         .arg("1:a");
     push_mp4_encode_args(&mut cmd, duration_secs);
     cmd.arg(dest).stderr(Stdio::piped());
-    let child = cmd.spawn().context("spawn ffmpeg for mp4 export with logo")?;
+    let child = cmd
+        .spawn()
+        .context("spawn ffmpeg for mp4 export with logo")?;
 
     wait_ffmpeg_with_progress(child, probe_audio_duration_ms(audio).unwrap_or(0), opts)
 }
@@ -1352,11 +1545,7 @@ fn run_ffmpeg_render(
     cmd.arg(dest).stderr(Stdio::piped());
     let child = cmd.spawn().context("spawn ffmpeg for mp4 export")?;
 
-    let res = wait_ffmpeg_with_progress(
-        child,
-        probe_audio_duration_ms(audio).unwrap_or(0),
-        opts,
-    );
+    let res = wait_ffmpeg_with_progress(child, probe_audio_duration_ms(audio).unwrap_or(0), opts);
     if res.is_err() {
         // Surface the filter-log path so the user can investigate.
         emit_progress(
@@ -1426,11 +1615,13 @@ fn wait_ffmpeg_with_progress(
     let duration_s = (duration_ms as f32 / 1000.0).max(0.1);
     let progress_cb = opts.progress.clone();
     let export_id = opts.export_id.clone();
+    let cancel = opts.cancel.clone();
+    let render_started = std::time::Instant::now();
 
     // Drain stderr in a worker. We keep the last 60 log lines (most
     // `time=` updates are filtered out, so the rest are actual error
     // messages from ffmpeg) and reuse them to enrich the final error.
-    let stderr_handle = stderr.map(|stderr| {
+    let mut stderr_handle = stderr.map(|stderr| {
         let progress_cb = progress_cb.clone();
         std::thread::spawn(move || {
             use std::io::{BufRead, BufReader};
@@ -1439,15 +1630,18 @@ fn wait_ffmpeg_with_progress(
             let mut tail: Vec<String> = Vec::new();
             for line in reader.lines().map_while(Result::ok) {
                 if let Some(secs) = parse_ffmpeg_time_seconds(&line) {
-                    let pct = (secs / duration_s).clamp(0.08, 0.95);
+                    let ratio = (secs / duration_s).clamp(0.0, 1.0);
+                    let pct = 0.08 + ratio * 0.87;
+                    let elapsed_s = render_started.elapsed().as_secs_f32().max(0.1);
+                    let speed = secs / elapsed_s;
                     let eta_ms = if secs >= duration_s {
-                        0u64
+                        Some(0u64)
+                    } else if speed > 0.01 {
+                        Some((((duration_s - secs) / speed).max(0.0) * 1000.0) as u64)
                     } else {
-                        ((duration_s - secs).max(0.0) * 1000.0) as u64
+                        None
                     };
-                    if let (Some(id), Some(cb)) =
-                        (export_id.as_deref(), progress_cb.as_ref())
-                    {
+                    if let (Some(id), Some(cb)) = (export_id.as_deref(), progress_cb.as_ref()) {
                         let now_ms = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis() as u64)
@@ -1458,8 +1652,16 @@ fn wait_ffmpeg_with_progress(
                                 id: id.to_string(),
                                 phase: "render".to_string(),
                                 percent: pct,
-                                message: "Renderuję wideo…".to_string(),
-                                eta_ms: Some(eta_ms),
+                                message: if speed > 0.01 {
+                                    format!(
+                                        "Renderowanie klatek · {:.0}% · {:.1}×",
+                                        ratio * 100.0,
+                                        speed
+                                    )
+                                } else {
+                                    "Renderowanie klatek…".to_string()
+                                },
+                                eta_ms,
                             });
                         }
                     }
@@ -1474,7 +1676,23 @@ fn wait_ffmpeg_with_progress(
         })
     });
 
-    let status = child.wait().context("wait ffmpeg")?;
+    let status = loop {
+        if cancel
+            .as_ref()
+            .map(|token| token.load(Ordering::SeqCst))
+            .unwrap_or(false)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_handle.take().and_then(|h| h.join().ok());
+            emit_progress_with_eta(opts, "cancelled", 0.0, "Generowanie zatrzymane", Some(0));
+            return Err(anyhow!("Eksport MP4 został zatrzymany."));
+        }
+        if let Some(status) = child.try_wait().context("poll ffmpeg")? {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    };
     let stderr_tail: Vec<String> = stderr_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
@@ -1744,7 +1962,6 @@ mod tests {
         let layer = DecorativeLayerSpec::CustomText {
             rect: rect(40, 500, 640, 120),
             text: "Hello world".into(),
-            font_name: "Arial".into(),
             font_size: 36,
             color: "#FFFFFF".into(),
             background: false,
@@ -1752,8 +1969,6 @@ mod tests {
             background_opacity: 0.55,
             align: "center".into(),
             vertical_align: "middle".into(),
-            bold: false,
-            italic: false,
         };
         let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
         assert!(f.starts_with("drawtext="), "{f}");
@@ -1778,7 +1993,6 @@ mod tests {
                 let layer = DecorativeLayerSpec::CustomText {
                     rect: rect(40, 40, 640, 640),
                     text: "Linia 1\nLinia druga\nTrzecia\n\nPusta wyżej".into(),
-                    font_name: "Arial".into(),
                     font_size: 28,
                     color: "#FF8800".into(),
                     background: true,
@@ -1786,11 +2000,12 @@ mod tests {
                     background_opacity: 0.6,
                     align: align.into(),
                     vertical_align: valign.into(),
-                    bold: false,
-                    italic: false,
                 };
                 let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
-                assert!(f.starts_with("drawtext="), "align={align} valign={valign}: {f}");
+                assert!(
+                    f.starts_with("drawtext="),
+                    "align={align} valign={valign}: {f}"
+                );
                 // A multi-line layer produces multiple drawtext filters
                 // joined by commas — every comma must separate two
                 // independent drawtext=... expressions.
@@ -1806,6 +2021,31 @@ mod tests {
     }
 
     #[test]
+    fn video_resource_resolution_finds_bundled_and_custom_files() {
+        let root = std::env::temp_dir().join(format!("tts-video-resolver-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("resources")).unwrap();
+        let bundled = root.join("resources/tshub_baner.mp4");
+        std::fs::write(&bundled, b"fixture").unwrap();
+        assert_eq!(
+            resolve_video_file("tshub_baner.mp4", Some(&root)),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            resolve_video_file("resources/tshub_baner.mp4", Some(&root)),
+            Some(bundled)
+        );
+        let custom = root.join("custom.mp4");
+        std::fs::write(&custom, b"fixture").unwrap();
+        assert_eq!(
+            resolve_video_file(custom.to_str().unwrap(), None),
+            Some(custom.clone())
+        );
+        assert_eq!(resolve_video_file("custom.mp4", Some(&root)), Some(custom));
+        assert_eq!(resolve_video_file("missing.mp4", Some(&root)), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn video_loop_appends_filter_chain_with_no_unintended_commas() {
         // Static rotation (speed=0).
         let mut chain_static = String::new();
@@ -1816,12 +2056,8 @@ mod tests {
             rotation_speed: 0.0,
             opacity: 1.0,
         };
-        let extras = append_decorative_layers(
-            &mut chain_static,
-            &mut last_static,
-            &[layer_static],
-            true,
-        );
+        let extras =
+            append_decorative_layers(&mut chain_static, &mut last_static, &[layer_static], true);
         assert_eq!(extras.len(), 1, "static rotation must add 1 video input");
         assert_eq!(extras[0].kind, ExtraInputKind::Video);
         // Rotating variant.
@@ -1844,12 +2080,18 @@ mod tests {
             // loops. We deliberately do NOT use the `loop=` filter
             // because `loop=-1:size=1:start=0` literally repeats the
             // first source frame, producing a static image.
-            assert!(chain.contains("fps=25"),
-                "{label}: expected explicit fps normalisation: {chain}");
-            assert!(chain.contains("setpts=N/(25*TB)"),
-                "{label}: expected setpts to renumber PTS: {chain}");
-            assert!(!chain.contains("loop=-1:size=1"),
-                "{label}: must not repeat only the first frame: {chain}");
+            assert!(
+                chain.contains("fps=25"),
+                "{label}: expected explicit fps normalisation: {chain}"
+            );
+            assert!(
+                chain.contains("setpts=N/(25*TB)"),
+                "{label}: expected setpts to renumber PTS: {chain}"
+            );
+            assert!(
+                !chain.contains("loop=-1:size=1"),
+                "{label}: must not repeat only the first frame: {chain}"
+            );
             // The literal commas are ALLOWED only inside the alpha
             // pipeline: `format=rgba,colorchannelmixer=aa=…` — these
             // are filter separators inside the chain (legitimate).
@@ -1860,10 +2102,15 @@ mod tests {
                 "{label}: expected alpha pipeline comma: {chain}"
             );
             if chain.contains("rotate=") {
-                assert!(chain.contains("rotate=t*2*PI*0.5") || chain.contains("rotate=t*2*PI*0.0"),
-                    "{label}: expected rotate expression: {chain}");
+                assert!(
+                    chain.contains("rotate=t*2*PI*0.5") || chain.contains("rotate=t*2*PI*0.0"),
+                    "{label}: expected rotate expression: {chain}"
+                );
             }
-            assert!(chain.contains("overlay="), "{label}: expected overlay: {chain}");
+            assert!(
+                chain.contains("overlay="),
+                "{label}: expected overlay: {chain}"
+            );
             // No `if(` / `gte(` / `lte(` — these introduce commas.
             assert!(!chain.contains("if("), "{label}: bare `if(`: {chain}");
             assert!(!chain.contains("gte("), "{label}: bare `gte(`: {chain}");
@@ -1882,7 +2129,6 @@ mod tests {
         let layer = DecorativeLayerSpec::CustomText {
             rect: rect(40, 100, 640, 400),
             text: "Linia pierwsza\nDruga linia\nTrzecia".into(),
-            font_name: "Arial".into(),
             font_size: 40,
             color: "#FFFFFF".into(),
             background: true,
@@ -1890,8 +2136,6 @@ mod tests {
             background_opacity: 0.4,
             align: "center".into(),
             vertical_align: "middle".into(),
-            bold: false,
-            italic: false,
         };
         let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
         // No literal newlines preserved inside text='...'.
@@ -1909,7 +2153,6 @@ mod tests {
         let layer = DecorativeLayerSpec::CustomText {
             rect: rect(0, 0, 200, 60),
             text: "It's: 50% off!".into(),
-            font_name: "Arial".into(),
             font_size: 28,
             color: "red".into(),
             background: false,
@@ -1917,8 +2160,6 @@ mod tests {
             background_opacity: 0.0,
             align: "left".into(),
             vertical_align: "top".into(),
-            bold: false,
-            italic: false,
         };
         let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
         // The apostrophe, colon and percent must be escaped; trailing `!`
@@ -1931,7 +2172,6 @@ mod tests {
         let layer = DecorativeLayerSpec::CustomText {
             rect: rect(0, 0, 200, 60),
             text: "ok\n\tinjection\x07bad".into(),
-            font_name: "Arial".into(),
             font_size: 28,
             color: "#FFFFFF".into(),
             background: false,
@@ -1939,8 +2179,6 @@ mod tests {
             background_opacity: 0.0,
             align: "left".into(),
             vertical_align: "top".into(),
-            bold: false,
-            italic: false,
         };
         let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
         // Lines with embedded bell (\x07) must be dropped. After splitting
@@ -1956,7 +2194,6 @@ mod tests {
         let layer = DecorativeLayerSpec::CustomText {
             rect: rect(0, 0, 200, 60),
             text: "   \n  \n".into(),
-            font_name: "Arial".into(),
             font_size: 28,
             color: "#FFFFFF".into(),
             background: false,
@@ -1964,8 +2201,6 @@ mod tests {
             background_opacity: 0.0,
             align: "left".into(),
             vertical_align: "top".into(),
-            bold: false,
-            italic: false,
         };
         let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
         assert_eq!(f, "null");
@@ -1976,7 +2211,6 @@ mod tests {
         let layer = DecorativeLayerSpec::CustomText {
             rect: rect(0, 0, 200, 60),
             text: "x".into(),
-            font_name: "Arial".into(),
             font_size: 28,
             color: "#FFFFFF".into(),
             background: true,
@@ -1984,8 +2218,6 @@ mod tests {
             background_opacity: 1.0,
             align: "left".into(),
             vertical_align: "top".into(),
-            bold: false,
-            italic: false,
         };
         let f = custom_text_drawtext_filter(&layer, "C:/Windows/Fonts/arial.ttf");
         // No @ modifier when alpha is 1.0 (cleaner filter chain).

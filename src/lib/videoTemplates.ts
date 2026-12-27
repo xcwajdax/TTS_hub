@@ -4,16 +4,48 @@ import type {
   VideoTemplate,
   VideoTemplateMeta,
 } from "../types/videoTemplate";
+import { createDefaultLayer } from "./videoLayerFactory";
+import { isMockUiMode } from "./mockUi/isMockUiMode";
+
+const MOCK_TEMPLATE: VideoTemplate = {
+  id: "builtin-whatsapp-karaoke",
+  name: "WhatsApp karaoke",
+  version: 1,
+  canvas: {
+    width: 720,
+    height: 720,
+    background: "#10131a",
+    backgroundMode: "solid",
+    backgroundTo: null,
+    backgroundAngle: 180,
+  },
+  layers: [
+    createDefaultLayer("cover", 720, 720),
+    createDefaultLayer("karaoke", 720, 720),
+    createDefaultLayer("footer", 720, 720),
+  ],
+  output: {
+    videoCodec: "libx264",
+    audioCodec: "aac",
+    audioBitrateK: 192,
+    tune: "stillimage",
+  },
+};
 
 export async function listVideoTemplates(): Promise<VideoTemplateMeta[]> {
+  if (isMockUiMode()) {
+    return [{ id: MOCK_TEMPLATE.id, name: MOCK_TEMPLATE.name, updatedAt: Date.now(), isBuiltin: true }];
+  }
   return invoke<VideoTemplateMeta[]>("list_video_templates");
 }
 
 export async function getVideoTemplate(id: string): Promise<VideoTemplate> {
+  if (isMockUiMode()) return { ...MOCK_TEMPLATE, id, layers: MOCK_TEMPLATE.layers.map((layer) => ({ ...layer })) };
   return invoke<VideoTemplate>("get_video_template", { id });
 }
 
 export async function saveVideoTemplate(template: VideoTemplate): Promise<VideoTemplate> {
+  if (isMockUiMode()) return template;
   return invoke<VideoTemplate>("save_video_template", { template });
 }
 
@@ -56,6 +88,9 @@ export async function listVideoExports(
   limit = 100,
   offset = 0,
 ): Promise<VideoExportRecord[]> {
+  if (isMockUiMode()) {
+    return (await import("./mockUi/fixtures")).MOCK_VIDEO_EXPORTS.slice(offset, offset + limit);
+  }
   return invoke<VideoExportRecord[]>("list_video_exports", { limit, offset });
 }
 

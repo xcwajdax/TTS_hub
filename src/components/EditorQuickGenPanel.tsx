@@ -8,7 +8,7 @@ import {
   type VoiceBoxProfile,
 } from "../api/tauri";
 import { getAppSettings } from "../api/tauri";
-import type { EditorQuickGenSettings, EditorQuickGenSlot, TextFilterPreset } from "../appSettings";
+import type { EditorQuickGenSettings, EditorQuickGenSlot } from "../appSettings";
 import { VOICE_PROFILES_CHANGED } from "../lib/voiceProfilesEvents";
 import { settingsStateToPreset, presetToSettingsState } from "../lib/quickHotkeyPreset";
 import type { QuickHotkeyPreset, TtsVoiceProfile } from "../appSettings";
@@ -20,7 +20,6 @@ import VoiceProfileSelect from "./VoiceProfileSelect";
 interface Props {
   value: EditorQuickGenSettings;
   onChange: (next: EditorQuickGenSettings) => void;
-  filterPresets: TextFilterPreset[];
   onError: (message: string) => void;
 }
 
@@ -40,6 +39,7 @@ function slotToHotkeyShape(slot: EditorQuickGenSlot): QuickHotkeyPreset {
     minimax_speed: slot.minimax_speed,
     minimax_vol: slot.minimax_vol,
     minimax_pitch: slot.minimax_pitch,
+    elevenlabs_options: slot.elevenlabs_options,
     load_editor: false,
     autoplay: true,
     filter_preset_id: slot.filter_preset_id,
@@ -61,6 +61,7 @@ function hotkeyShapeToSlot(base: EditorQuickGenSlot, preset: QuickHotkeyPreset):
     minimax_speed: preset.minimax_speed,
     minimax_vol: preset.minimax_vol,
     minimax_pitch: preset.minimax_pitch,
+    elevenlabs_options: preset.elevenlabs_options,
     filter_preset_id: preset.filter_preset_id,
     format: preset.format,
     voice_profile_id: preset.voice_profile_id,
@@ -71,7 +72,6 @@ function SlotEditor({
   title,
   slot,
   onChange,
-  filterPresets,
   voices,
   voiceboxProfiles,
   voiceboxModels,
@@ -82,7 +82,6 @@ function SlotEditor({
   title: string;
   slot: EditorQuickGenSlot;
   onChange: (next: EditorQuickGenSlot) => void;
-  filterPresets: TextFilterPreset[];
   voices: string[];
   voiceboxProfiles: VoiceBoxProfile[];
   voiceboxModels: import("../ttsModels").TtsModelInfo[];
@@ -138,24 +137,7 @@ function SlotEditor({
         onError={onError}
         compact
       />
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <label className="flex flex-col gap-1 text-muted">
-          Filtr tekstu
-          <select
-            className="field"
-            value={slot.filter_preset_id ?? ""}
-            onChange={(e) =>
-              onChange({ ...slot, filter_preset_id: e.target.value || null })
-            }
-          >
-            <option value="">Aktywny preset z edytora</option>
-            {filterPresets.map((fp) => (
-              <option key={fp.id} value={fp.id}>
-                {fp.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="text-xs">
         <label className="flex flex-col gap-1 text-muted">
           Format audio
           <select
@@ -177,7 +159,6 @@ function SlotEditor({
 export default function EditorQuickGenPanel({
   value,
   onChange,
-  filterPresets,
   onError,
 }: Props) {
   const [voices, setVoices] = useState<string[]>([]);
@@ -204,14 +185,12 @@ export default function EditorQuickGenPanel({
   return (
     <section className="flex flex-col gap-3">
       <p className="text-[11px] text-muted leading-relaxed">
-        Przyciski Gen Ust 1 i Gen Ust 2 na pasku edytora używają tych presetów TTS (provider, głos,
-        filtr, format).
+        Przyciski Gen Ust 1 i Gen Ust 2 na pasku edytora używają tych presetów TTS (provider, głos i format).
       </p>
       <SlotEditor
         title="Gen Ust 1"
         slot={value.slot1}
         onChange={(slot1) => onChange({ ...value, slot1 })}
-        filterPresets={filterPresets}
         voices={voices}
         voiceboxProfiles={voiceboxProfiles}
         voiceboxModels={voiceboxModels}
@@ -223,7 +202,6 @@ export default function EditorQuickGenPanel({
         title="Gen Ust 2"
         slot={value.slot2}
         onChange={(slot2) => onChange({ ...value, slot2 })}
-        filterPresets={filterPresets}
         voices={voices}
         voiceboxProfiles={voiceboxProfiles}
         voiceboxModels={voiceboxModels}

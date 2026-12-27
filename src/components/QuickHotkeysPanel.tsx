@@ -12,7 +12,6 @@ import { getAppSettings } from "../api/tauri";
 import type {
   QuickHotkeyPreset,
   QuickHotkeysSettings,
-  TextFilterPreset,
   TtsVoiceProfile,
 } from "../appSettings";
 import { defaultQuickHotkeyPreset } from "../appSettings";
@@ -36,7 +35,6 @@ import VoiceProfileSelect from "./VoiceProfileSelect";
 interface Props {
   value: QuickHotkeysSettings;
   onChange: (next: QuickHotkeysSettings) => void;
-  filterPresets: TextFilterPreset[];
   onError: (message: string) => void;
   onSuccess?: (message: string) => void;
 }
@@ -44,7 +42,6 @@ interface Props {
 export default function QuickHotkeysPanel({
   value,
   onChange,
-  filterPresets,
   onError,
   onSuccess,
 }: Props) {
@@ -262,26 +259,7 @@ export default function QuickHotkeysPanel({
                     compact
                   />
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <label className="flex flex-col gap-1 text-muted">
-                      Filtr tekstu
-                      <select
-                        className="field"
-                        value={preset.filter_preset_id ?? ""}
-                        onChange={(e) =>
-                          updatePreset(preset.id, {
-                            filter_preset_id: e.target.value || null,
-                          })
-                        }
-                      >
-                        <option value="">Brak (surowy tekst)</option>
-                        {filterPresets.map((fp) => (
-                          <option key={fp.id} value={fp.id}>
-                            {fp.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                  <div className="text-xs">
                     <label className="flex flex-col gap-1 text-muted">
                       Format audio
                       <select

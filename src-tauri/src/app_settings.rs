@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::editor_quick_gen::EditorQuickGenSettings;
 use crate::minimax::{
-    self, MinimaxClonedVoice, MinimaxPresetVoice, MinimaxProviderSettings,
-    MinimaxSynthesisOptions, DEFAULT_MINIMAX_LANGUAGE, DEFAULT_MINIMAX_VOICE_ID,
+    self, MinimaxClonedVoice, MinimaxPresetVoice, MinimaxProviderSettings, MinimaxSynthesisOptions,
+    DEFAULT_MINIMAX_LANGUAGE, DEFAULT_MINIMAX_VOICE_ID,
 };
 use crate::quick_hotkeys::QuickHotkeysSettings;
 use crate::text_filters::TextFiltersSettings;
@@ -64,6 +64,8 @@ pub struct CursorIntegration {
     pub minimax_pitch: Option<i32>,
     #[serde(default)]
     pub minimax_options: Option<MinimaxSynthesisOptions>,
+    #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
     #[serde(default = "default_true")]
     pub use_summary_markers: bool,
     #[serde(default)]
@@ -100,6 +102,8 @@ impl CursorIntegration {
             self.model = match self.provider.as_str() {
                 PROVIDER_MINIMAX => "speech-2.8-hd".to_string(),
                 PROVIDER_VOICEBOX => "voicebox:chatterbox".to_string(),
+                PROVIDER_PARADEE => "paradee:1.2".to_string(),
+                PROVIDER_ELEVENLABS => "eleven_multilingual_v2".to_string(),
                 _ => "gemini-2.5-flash-preview-tts".to_string(),
             };
         }
@@ -110,6 +114,8 @@ impl CursorIntegration {
                 )
                 .to_string(),
                 PROVIDER_VOICEBOX => String::new(),
+                PROVIDER_PARADEE => "bf_isabella".to_string(),
+                PROVIDER_ELEVENLABS => String::new(),
                 _ => "Kore".to_string(),
             };
         }
@@ -125,6 +131,7 @@ impl CursorIntegration {
         if self.format.is_none() {
             self.format = Some(match self.provider.as_str() {
                 PROVIDER_MINIMAX => "mp3".to_string(),
+                PROVIDER_ELEVENLABS => "mp3".to_string(),
                 _ => "wav".to_string(),
             });
         }
@@ -165,6 +172,13 @@ impl CursorIntegration {
             self.language = None;
             self.engine = None;
         }
+        if self.provider == PROVIDER_ELEVENLABS {
+            if let Some(options) = self.elevenlabs_options.as_mut() {
+                options.normalize();
+            }
+        } else {
+            self.elevenlabs_options = None;
+        }
     }
 }
 
@@ -186,6 +200,7 @@ impl Default for CursorIntegration {
             minimax_vol: Some(1.0),
             minimax_pitch: Some(0),
             minimax_options: None,
+            elevenlabs_options: None,
             use_summary_markers: true,
             dnd_until_ts: None,
             last_install_ts: None,
@@ -246,6 +261,8 @@ pub struct AppSettings {
     pub voicebox_server_mode: String,
     pub minimax_api_key: Option<String>,
     #[serde(default)]
+    pub elevenlabs_api_key: Option<String>,
+    #[serde(default)]
     pub minimax_provider_settings: MinimaxProviderSettings,
     /// Max non-archived temp history rows from prior app sessions (current session always kept).
     #[serde(default = "default_temp_history_max")]
@@ -302,8 +319,16 @@ fn default_minimax_enabled_languages() -> Vec<String> {
 pub const PROVIDER_GOOGLE: &str = "google";
 pub const PROVIDER_VOICEBOX: &str = "voicebox";
 pub const PROVIDER_MINIMAX: &str = "minimax";
+pub const PROVIDER_PARADEE: &str = "paradee";
+pub const PROVIDER_ELEVENLABS: &str = "elevenlabs";
 
-const ALL_PROVIDERS: &[&str] = &[PROVIDER_GOOGLE, PROVIDER_VOICEBOX, PROVIDER_MINIMAX];
+const ALL_PROVIDERS: &[&str] = &[
+    PROVIDER_GOOGLE,
+    PROVIDER_VOICEBOX,
+    PROVIDER_MINIMAX,
+    PROVIDER_PARADEE,
+    PROVIDER_ELEVENLABS,
+];
 
 fn default_active_skin_id() -> String {
     "vibelife".to_string()
@@ -372,6 +397,7 @@ impl Default for AppSettings {
             voicebox_base_url: None,
             voicebox_server_mode: default_voicebox_server_mode(),
             minimax_api_key: None,
+            elevenlabs_api_key: None,
             minimax_provider_settings: MinimaxProviderSettings::default(),
             temp_history_max: default_temp_history_max(),
             quick_history_page_size: default_quick_history_page_size(),
@@ -496,6 +522,15 @@ impl AppSettings {
             .unwrap_or_else(|| env_key.trim().to_string())
     }
 
+    pub fn effective_elevenlabs_key(&self, env_key: &str) -> String {
+        self.elevenlabs_api_key
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| env_key.trim().to_string())
+    }
+
     pub fn normalize(&mut self) {
         self.save_format = self.save_format.trim().to_lowercase();
         if !matches!(self.save_format.as_str(), "wav" | "mp3" | "ogg") {
@@ -558,6 +593,11 @@ impl AppSettings {
         self.voicebox_base_url = normalize_optional_path(self.voicebox_base_url.take());
         self.minimax_api_key = self
             .minimax_api_key
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.elevenlabs_api_key = self
+            .elevenlabs_api_key
             .take()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());

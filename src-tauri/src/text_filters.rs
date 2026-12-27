@@ -255,12 +255,7 @@ mod tests {
                     "",
                     "gim",
                 ),
-                custom_rule(
-                    "title",
-                    r"^#?\s*🎙️?\s*Brief audio[^\n]*$",
-                    "",
-                    "gim",
-                ),
+                custom_rule("title", r"^#?\s*🎙️?\s*Brief audio[^\n]*$", "", "gim"),
                 custom_rule("timing", r"(?:^|\n)\s*#{0,3}\s*TIMING\b[\s\S]*$", "", "i"),
                 custom_rule("hr", r"^\s*[-*]{3,}\s*$", "", "gim"),
                 custom_rule(
@@ -316,8 +311,7 @@ mod tests {
 
     #[test]
     fn voiceover_brief_fixture_parity() {
-        const FIXTURE: &str =
-            include_str!("../../src/lib/__fixtures__/voiceover-brief-sample.md");
+        const FIXTURE: &str = include_str!("../../src/lib/__fixtures__/voiceover-brief-sample.md");
         let preset = voiceover_brief_preset();
         let r = apply_text_filters(FIXTURE, &preset);
         assert!(!r.output.contains("**Cel:**"));
@@ -325,7 +319,10 @@ mod tests {
         assert!(!r.output.contains("## TIMING"));
         assert!(r.output.contains("Lyric Visualizer"));
         assert!(r.output.contains("Musixmatch"));
-        assert!(r.output.trim_start().starts_with("Krótki brief o narzędziu"));
+        assert!(r
+            .output
+            .trim_start()
+            .starts_with("Krótki brief o narzędziu"));
         assert!(r.output.trim_end().ends_with("Do usłyszenia."));
     }
 }

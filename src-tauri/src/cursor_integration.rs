@@ -121,16 +121,30 @@ pub struct UninstallReport {
 }
 
 /// Check whether `pwsh` (PowerShell 7+) is on PATH.
+///
+/// Cached for the lifetime of the process: the status poll calls this every
+/// 10 seconds, so re-spawning `pwsh` on each poll caused a console window and
+/// a UI stall. On Windows the child is created with `CREATE_NO_WINDOW` so even
+/// the first probe never flashes a console window.
 pub fn pwsh_available() -> bool {
-    let candidate = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
-    std::process::Command::new(candidate)
-        .arg("-NoLogo")
-        .arg("-NoProfile")
-        .arg("-Command")
-        .arg("$PSVersionTable.PSVersion.Major")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    static PWSH_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PWSH_AVAILABLE.get_or_init(|| {
+        let candidate = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
+        let mut cmd = std::process::Command::new(candidate);
+        cmd.arg("-NoLogo")
+            .arg("-NoProfile")
+            .arg("-Command")
+            .arg("$PSVersionTable.PSVersion.Major");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    })
 }
 
 pub fn status() -> Result<IntegrationStatus> {

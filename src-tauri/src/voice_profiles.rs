@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::app_settings::{AppSettings, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_VOICEBOX};
+use crate::app_settings::{
+    AppSettings, PROVIDER_ELEVENLABS, PROVIDER_GOOGLE, PROVIDER_MINIMAX, PROVIDER_PARADEE,
+    PROVIDER_VOICEBOX,
+};
+use crate::avatar_physics::MouthPhysicsParams;
 use crate::commands::GenerateReq;
 use crate::google::SpeakerConfig;
 use crate::minimax::{self, DEFAULT_MINIMAX_LANGUAGE};
@@ -9,7 +13,17 @@ use crate::minimax::{self, DEFAULT_MINIMAX_LANGUAGE};
 /// Sources that carry an explicit voice-profile binding and must not be overridden.
 const REROUTE_EXCLUDED_SOURCES: &[&str] = &["roleplay", "quick_hotkey"];
 
-const ALL_PROVIDERS: &[&str] = &[PROVIDER_GOOGLE, PROVIDER_VOICEBOX, PROVIDER_MINIMAX];
+const ALL_PROVIDERS: &[&str] = &[
+    PROVIDER_GOOGLE,
+    PROVIDER_VOICEBOX,
+    PROVIDER_MINIMAX,
+    PROVIDER_PARADEE,
+    PROVIDER_ELEVENLABS,
+];
+
+fn default_mouth_y_ratio() -> f32 {
+    0.55
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TtsVoiceProfile {
@@ -38,6 +52,10 @@ pub struct TtsVoiceProfile {
     #[serde(default)]
     pub minimax_options: Option<crate::minimax::MinimaxSynthesisOptions>,
     #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
+    #[serde(default)]
+    pub voicebox_options: Option<crate::voicebox::VoiceBoxGenerationOptions>,
+    #[serde(default)]
     pub multi_speaker: bool,
     #[serde(default)]
     pub speakers: Vec<VoiceProfileSpeaker>,
@@ -51,6 +69,15 @@ pub struct TtsVoiceProfile {
     pub shortcut: Option<String>,
     #[serde(default)]
     pub shortcut_enabled: bool,
+    /// Default vertical position of the mouth split line (0.1–0.9) for the
+    /// animated-avatar MP4 cover layer. Saved per voice so Kuba only has to
+    /// set it once per avatar.
+    #[serde(default = "default_mouth_y_ratio")]
+    pub mouth_y_ratio: f32,
+    /// Optional per-voice override of the puppet-mouth physics. When `None`,
+    /// the renderer falls back to `MouthPhysicsParams::default()`.
+    #[serde(default)]
+    pub mouth_physics: Option<MouthPhysicsParams>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,12 +103,16 @@ impl Default for TtsVoiceProfile {
             minimax_vol: None,
             minimax_pitch: None,
             minimax_options: None,
+            elevenlabs_options: None,
+            voicebox_options: None,
             multi_speaker: false,
             speakers: Vec::new(),
             last_preview: None,
             last_preview_at: None,
             shortcut: None,
             shortcut_enabled: false,
+            mouth_y_ratio: default_mouth_y_ratio(),
+            mouth_physics: None,
         }
     }
 }
@@ -104,6 +135,7 @@ impl TtsVoiceProfile {
         if self.model.is_empty() {
             self.model = match self.provider.as_str() {
                 PROVIDER_MINIMAX => "minimax:speech-2.8-hd".to_string(),
+                PROVIDER_ELEVENLABS => "eleven_multilingual_v2".to_string(),
                 PROVIDER_VOICEBOX => "voicebox:chatterbox".to_string(),
                 _ => "gemini-2.5-flash-preview-tts".to_string(),
             };
@@ -127,6 +159,9 @@ impl TtsVoiceProfile {
             if self.language.is_none() {
                 self.language = Some(DEFAULT_MINIMAX_LANGUAGE.to_string());
             }
+            if let Some(opts) = self.voicebox_options.as_mut() {
+                opts.normalize();
+            }
         } else if self.provider == PROVIDER_MINIMAX {
             self.profile_id = None;
             let lang = self
@@ -140,6 +175,7 @@ impl TtsVoiceProfile {
                 self.minimax_vol = Some(1.0);
                 self.minimax_pitch = Some(0);
             }
+            self.voicebox_options = None;
         } else {
             self.profile_id = None;
             self.language = None;
@@ -147,6 +183,14 @@ impl TtsVoiceProfile {
             self.minimax_speed = None;
             self.minimax_vol = None;
             self.minimax_pitch = None;
+            self.voicebox_options = None;
+        }
+        if self.provider == PROVIDER_ELEVENLABS {
+            if let Some(options) = self.elevenlabs_options.as_mut() {
+                options.normalize();
+            }
+        } else {
+            self.elevenlabs_options = None;
         }
         if self.provider != PROVIDER_GOOGLE {
             self.multi_speaker = false;
@@ -156,7 +200,8 @@ impl TtsVoiceProfile {
             sp.speaker = sp.speaker.trim().to_string();
             sp.voice = sp.voice.trim().to_string();
         }
-        self.speakers.retain(|s| !s.speaker.is_empty() && !s.voice.is_empty());
+        self.speakers
+            .retain(|s| !s.speaker.is_empty() && !s.voice.is_empty());
         if let Some(preview) = self.last_preview.as_mut() {
             *preview = preview.trim().to_string();
             if preview.is_empty() {
@@ -246,6 +291,8 @@ pub fn apply_voice_profile_tts_params(req: &mut GenerateReq, profile: &TtsVoiceP
     req.minimax_vol = profile.minimax_vol;
     req.minimax_pitch = profile.minimax_pitch;
     req.minimax_options = profile.minimax_options.clone();
+    req.elevenlabs_options = profile.elevenlabs_options.clone();
+    req.voicebox_options = profile.voicebox_options.clone();
     req.multi_speaker = if profile.multi_speaker && !profile.speakers.is_empty() {
         Some(
             profile
@@ -325,7 +372,10 @@ mod tests {
             shortcut: None,
             shortcut_enabled: false,
             minimax_options: None,
+            voicebox_options: None,
             personality_enabled: None,
+            mouth_y_ratio: 0.55,
+            mouth_physics: None,
         }];
 
         let req = GenerateReq {
@@ -356,6 +406,8 @@ mod tests {
             origin: None,
             voice_profile_id: None,
             context_label: None,
+            subtitle_granularity: None,
+            voicebox_options: None,
         };
 
         let out = apply_reroute_if_configured(&settings, req);
@@ -364,7 +416,10 @@ mod tests {
         assert_eq!(out.minimax_pitch, Some(-2));
         assert_eq!(out.text, "Test.");
         assert_eq!(out.format, "mp3");
-        assert_eq!(out.voice_profile_id.as_deref(), settings.reroute_voice_profile_id.as_deref());
+        assert_eq!(
+            out.voice_profile_id.as_deref(),
+            settings.reroute_voice_profile_id.as_deref()
+        );
     }
 
     #[test]
@@ -405,6 +460,8 @@ mod tests {
             origin: None,
             voice_profile_id: Some("segment-profile".to_string()),
             context_label: None,
+            subtitle_granularity: None,
+            voicebox_options: None,
         };
 
         let out = apply_reroute_if_configured(&settings, req);
@@ -443,12 +500,11 @@ mod tests {
 
     #[test]
     fn generation_avatar_keys_from_request_json_when_no_hub_profile() {
-        let keys = generation_voice_avatar_keys(
-            PROVIDER_VOICEBOX,
-            "Marek",
-            None,
-            Some("vb-from-request"),
+        let keys =
+            generation_voice_avatar_keys(PROVIDER_VOICEBOX, "Marek", None, Some("vb-from-request"));
+        assert_eq!(
+            keys,
+            vec!["vb-from-request".to_string(), "Marek".to_string()]
         );
-        assert_eq!(keys, vec!["vb-from-request".to_string(), "Marek".to_string()]);
     }
 }

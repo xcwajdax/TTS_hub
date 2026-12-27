@@ -15,7 +15,11 @@ pub struct VideoRect {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum VideoLayer {
     #[serde(rename = "cover")]
     Cover {
@@ -23,8 +27,21 @@ pub enum VideoLayer {
         visible: bool,
         rect: VideoRect,
         mode: String,
-        #[serde(rename = "objectFit", alias = "object_fit", default = "default_object_fit")]
+        #[serde(
+            rename = "objectFit",
+            alias = "object_fit",
+            default = "default_object_fit"
+        )]
         object_fit: String,
+        /// Mouth split line for animated_avatar (0.1–0.9). `0.0` means
+        /// "use the voice profile default". Only meaningful when
+        /// `mode == "animated_avatar"`.
+        #[serde(default, alias = "mouth_y_ratio")]
+        mouth_y_ratio: f32,
+        /// Per-cover physics override for animated_avatar. `None` means
+        /// "fall back to the voice profile default".
+        #[serde(default, alias = "mouth_physics")]
+        mouth_physics: Option<crate::avatar_physics::MouthPhysicsParams>,
     },
     #[serde(rename = "karaoke")]
     Karaoke {
@@ -40,6 +57,18 @@ pub enum VideoLayer {
         primary_color: String,
         #[serde(alias = "highlight_color")]
         highlight_color: String,
+        #[serde(
+            default = "default_karaoke_background_color",
+            alias = "background_color"
+        )]
+        background_color: String,
+        #[serde(
+            default = "default_karaoke_background_opacity",
+            alias = "background_opacity"
+        )]
+        background_opacity: f32,
+        #[serde(default = "default_karaoke_highlight_mode", alias = "highlight_mode")]
+        highlight_mode: String,
         outline: u32,
         alignment: u32,
         #[serde(default = "default_karaoke_scroll_mode", alias = "scroll_mode")]
@@ -73,7 +102,11 @@ pub enum VideoLayer {
         rect: VideoRect,
         #[serde(alias = "image_path")]
         image_path: Option<String>,
-        #[serde(rename = "objectFit", alias = "object_fit", default = "default_object_fit")]
+        #[serde(
+            rename = "objectFit",
+            alias = "object_fit",
+            default = "default_object_fit"
+        )]
         object_fit: String,
         opacity: f32,
     },
@@ -82,11 +115,19 @@ pub enum VideoLayer {
         id: String,
         visible: bool,
         rect: VideoRect,
-        #[serde(rename = "shapeKind", alias = "shape_kind", default = "default_shape_kind")]
+        #[serde(
+            rename = "shapeKind",
+            alias = "shape_kind",
+            default = "default_shape_kind"
+        )]
         shape_kind: String,
         fill: String,
         stroke: String,
-        #[serde(rename = "strokeWidth", alias = "stroke_width", default = "default_stroke_width")]
+        #[serde(
+            rename = "strokeWidth",
+            alias = "stroke_width",
+            default = "default_stroke_width"
+        )]
         stroke_width: u32,
         opacity: f32,
     },
@@ -104,13 +145,25 @@ pub enum VideoLayer {
         color: String,
         #[serde(default)]
         background: bool,
-        #[serde(rename = "backgroundColor", alias = "background_color", default = "default_custom_text_bg_color")]
+        #[serde(
+            rename = "backgroundColor",
+            alias = "background_color",
+            default = "default_custom_text_bg_color"
+        )]
         background_color: String,
-        #[serde(rename = "backgroundOpacity", alias = "background_opacity", default = "default_custom_text_bg_opacity")]
+        #[serde(
+            rename = "backgroundOpacity",
+            alias = "background_opacity",
+            default = "default_custom_text_bg_opacity"
+        )]
         background_opacity: f32,
         #[serde(default = "default_custom_text_align")]
         align: String,
-        #[serde(rename = "verticalAlign", alias = "vertical_align", default = "default_custom_text_vertical_align")]
+        #[serde(
+            rename = "verticalAlign",
+            alias = "vertical_align",
+            default = "default_custom_text_vertical_align"
+        )]
         vertical_align: String,
         #[serde(default)]
         bold: bool,
@@ -124,7 +177,11 @@ pub enum VideoLayer {
         rect: VideoRect,
         #[serde(rename = "videoPath", alias = "video_path")]
         video_path: Option<String>,
-        #[serde(rename = "rotationSpeed", alias = "rotation_speed", default = "default_video_loop_speed")]
+        #[serde(
+            rename = "rotationSpeed",
+            alias = "rotation_speed",
+            default = "default_video_loop_speed"
+        )]
         rotation_speed: f32,
         #[serde(default = "default_video_loop_opacity")]
         opacity: f32,
@@ -145,6 +202,18 @@ fn default_stroke_width() -> u32 {
 
 fn default_karaoke_scroll_mode() -> String {
     "classic".to_string()
+}
+
+fn default_karaoke_background_color() -> String {
+    "#000000".to_string()
+}
+
+fn default_karaoke_background_opacity() -> f32 {
+    0.55
+}
+
+fn default_karaoke_highlight_mode() -> String {
+    "smooth".to_string()
 }
 
 fn default_custom_text_font() -> String {
@@ -260,6 +329,8 @@ impl VideoTemplate {
                     },
                     mode: "profile".to_string(),
                     object_fit: "contain".to_string(),
+                    mouth_y_ratio: 0.0,
+                    mouth_physics: None,
                 },
                 VideoLayer::Karaoke {
                     id: "karaoke".to_string(),
@@ -275,6 +346,9 @@ impl VideoTemplate {
                     font_size: 40,
                     primary_color: "#A8B0C0".to_string(),
                     highlight_color: "#FFD700".to_string(),
+                    background_color: default_karaoke_background_color(),
+                    background_opacity: default_karaoke_background_opacity(),
+                    highlight_mode: default_karaoke_highlight_mode(),
                     outline: 3,
                     alignment: 2,
                     scroll_mode: default_karaoke_scroll_mode(),
@@ -329,20 +403,10 @@ impl VideoTemplate {
         Ok(())
     }
 
-    pub fn cover_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Cover { .. }))
-    }
-
     pub fn karaoke_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Karaoke { visible: true, .. }))
-    }
-
-    pub fn footer_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Footer { visible: true, .. }))
-    }
-
-    pub fn watermark_layer(&self) -> Option<&VideoLayer> {
-        self.layers.iter().find(|l| matches!(l, VideoLayer::Watermark { visible: true, .. }))
+        self.layers
+            .iter()
+            .find(|l| matches!(l, VideoLayer::Karaoke { visible: true, .. }))
     }
 }
 
@@ -503,6 +567,8 @@ pub fn preset_portrait_916() -> VideoTemplate {
             },
             mode: "profile".to_string(),
             object_fit: "contain".to_string(),
+            mouth_y_ratio: 0.0,
+            mouth_physics: None,
         },
         VideoLayer::Karaoke {
             id: "karaoke".to_string(),
@@ -513,15 +579,18 @@ pub fn preset_portrait_916() -> VideoTemplate {
                 width: 640,
                 height: 160,
             },
-                    source: "minimax_json".to_string(),
-                    font_name: "Arial".to_string(),
-                    font_size: 42,
-                    primary_color: "#A8B0C0".to_string(),
-                    highlight_color: "#FFD700".to_string(),
-                    outline: 3,
-                    alignment: 2,
-                    scroll_mode: default_karaoke_scroll_mode(),
-                },
+            source: "minimax_json".to_string(),
+            font_name: "Arial".to_string(),
+            font_size: 42,
+            primary_color: "#A8B0C0".to_string(),
+            highlight_color: "#FFD700".to_string(),
+            background_color: default_karaoke_background_color(),
+            background_opacity: default_karaoke_background_opacity(),
+            highlight_mode: default_karaoke_highlight_mode(),
+            outline: 3,
+            alignment: 2,
+            scroll_mode: default_karaoke_scroll_mode(),
+        },
         VideoLayer::Footer {
             id: "footer".to_string(),
             visible: true,
@@ -571,6 +640,8 @@ pub fn preset_landscape_169() -> VideoTemplate {
             },
             mode: "profile".to_string(),
             object_fit: "contain".to_string(),
+            mouth_y_ratio: 0.0,
+            mouth_physics: None,
         },
         VideoLayer::Karaoke {
             id: "karaoke".to_string(),
@@ -581,15 +652,18 @@ pub fn preset_landscape_169() -> VideoTemplate {
                 width: 700,
                 height: 200,
             },
-                    source: "minimax_json".to_string(),
-                    font_name: "Arial".to_string(),
-                    font_size: 38,
-                    primary_color: "#A8B0C0".to_string(),
-                    highlight_color: "#FFD700".to_string(),
-                    outline: 3,
-                    alignment: 2,
-                    scroll_mode: default_karaoke_scroll_mode(),
-                },
+            source: "minimax_json".to_string(),
+            font_name: "Arial".to_string(),
+            font_size: 38,
+            primary_color: "#A8B0C0".to_string(),
+            highlight_color: "#FFD700".to_string(),
+            background_color: default_karaoke_background_color(),
+            background_opacity: default_karaoke_background_opacity(),
+            highlight_mode: default_karaoke_highlight_mode(),
+            outline: 3,
+            alignment: 2,
+            scroll_mode: default_karaoke_scroll_mode(),
+        },
         VideoLayer::Footer {
             id: "footer".to_string(),
             visible: true,
@@ -701,6 +775,9 @@ mod tests {
             font_size: 40,
             primary_color: "#fff".into(),
             highlight_color: "#ff0".into(),
+            background_color: "#000".into(),
+            background_opacity: 0.55,
+            highlight_mode: "smooth".into(),
             outline: 2,
             alignment: 2,
             scroll_mode: "line-focus".into(),

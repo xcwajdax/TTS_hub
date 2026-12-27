@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { MinimaxSoundEffect, MinimaxSynthesisOptions, MinimaxVoiceModify } from "../lib/minimaxOptions";
 import { defaultMinimaxSynthesisOptions } from "../lib/minimaxOptions";
-import { emotionOptionsForModel, supportsContinuousSound, voiceModifySupported } from "../lib/minimaxCapabilities";
+import { supportsContinuousSound, voiceModifySupported } from "../lib/minimaxCapabilities";
+import MinimaxEmotionSelect from "./MinimaxEmotionSelect";
 import { MINIMAX_LANGUAGE_CATALOG } from "../lib/minimaxLanguages";
 import {
   MINIMAX_SOUND_EFFECTS,
@@ -67,7 +68,6 @@ export default function MinimaxAdvancedOptions({ model, options, onChange, compa
   const setVoiceModify = (next: MinimaxVoiceModify) =>
     patch({ voice_modify: compactVoiceModify(next) });
 
-  const emotions = emotionOptionsForModel(model);
   const grid = voiceProfileUi
     ? "grid grid-cols-1 sm:grid-cols-2 gap-2"
     : compact
@@ -88,21 +88,13 @@ export default function MinimaxAdvancedOptions({ model, options, onChange, compa
       {open && (
         <div className={`${grid} mt-3 text-xs`}>
           <label className={lc}>
-            Emotion (auto = brak)
-            <select
+            Emocja
+            <MinimaxEmotionSelect
+              model={model}
               className={fc}
-              value={o.voice.emotion ?? ""}
-              onChange={(e) =>
-                patchVoice({ emotion: (e.target.value || null) as MinimaxSynthesisOptions["voice"]["emotion"] })
-              }
-            >
-              <option value="">Auto</option>
-              {emotions.map((em) => (
-                <option key={em} value={em}>
-                  {em}
-                </option>
-              ))}
-            </select>
+              value={o.voice.emotion}
+              onChange={(emotion) => patchVoice({ emotion })}
+            />
           </label>
 
           <label className={lc}>

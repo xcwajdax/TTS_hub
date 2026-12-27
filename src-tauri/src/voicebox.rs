@@ -126,8 +126,6 @@ struct ModelStatusListResponse {
 struct ModelStatus {
     model_name: String,
     display_name: String,
-    #[serde(default)]
-    hf_repo_id: Option<String>,
     downloaded: bool,
     #[serde(default)]
     downloading: bool,
@@ -245,6 +243,42 @@ pub struct VoiceBoxGenerateParams<'a> {
     pub personality: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct VoiceBoxGenerationOptions {
+    #[serde(default)]
+    pub seed: Option<i64>,
+    #[serde(default)]
+    pub model_size: Option<String>,
+    #[serde(default)]
+    pub max_chunk_chars: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crossfade_ms: Option<i32>,
+    #[serde(default)]
+    pub normalize: Option<bool>,
+}
+
+impl VoiceBoxGenerationOptions {
+    pub fn normalize(&mut self) {
+        if let Some(seed) = self.seed {
+            if seed < 0 {
+                self.seed = None;
+            }
+        }
+        if let Some(size) = self.model_size.as_mut() {
+            *size = size.trim().to_string();
+            if size.is_empty() || !matches!(size.as_str(), "1.7B" | "0.6B" | "1B" | "3B") {
+                self.model_size = Some("1.7B".to_string());
+            }
+        }
+        if let Some(chars) = self.max_chunk_chars {
+            self.max_chunk_chars = Some(chars.clamp(100, 5000));
+        }
+        if let Some(crossfade) = self.crossfade_ms {
+            self.crossfade_ms = Some(crossfade.clamp(0, 500));
+        }
+    }
+}
+
 /// Map Voicebox generation status → Hub `job:phase` string.
 pub fn hub_phase_for_vb_status(status: &str) -> Option<&'static str> {
     match status {
@@ -354,7 +388,8 @@ impl VoiceBoxClient {
         profile_id: &str,
         body: &VoiceBoxProfileCreate,
     ) -> Result<VoiceBoxProfile> {
-        self.put_json(&format!("/profiles/{profile_id}"), body).await
+        self.put_json(&format!("/profiles/{profile_id}"), body)
+            .await
     }
 
     pub async fn delete_profile(&self, profile_id: &str) -> Result<()> {
@@ -429,7 +464,9 @@ impl VoiceBoxClient {
     }
 
     pub async fn fetch_sample_audio(&self, sample_id: &str) -> Result<VoiceBoxAudioPayload> {
-        let (bytes, format) = self.fetch_audio_path(&format!("/samples/{sample_id}")).await?;
+        let (bytes, format) = self
+            .fetch_audio_path(&format!("/samples/{sample_id}"))
+            .await?;
         Ok(audio_payload(bytes, format))
     }
 
@@ -447,7 +484,10 @@ impl VoiceBoxClient {
         if let Some(offset) = query.offset {
             req = req.query(&[("offset", offset.to_string())]);
         }
-        let resp = req.send().await.context("Voice Box history request failed")?;
+        let resp = req
+            .send()
+            .await
+            .context("Voice Box history request failed")?;
         self.parse_json(resp).await
     }
 
@@ -459,7 +499,10 @@ impl VoiceBoxClient {
         self.delete(&format!("/history/{generation_id}")).await
     }
 
-    pub async fn fetch_generation_audio(&self, generation_id: &str) -> Result<VoiceBoxAudioPayload> {
+    pub async fn fetch_generation_audio(
+        &self,
+        generation_id: &str,
+    ) -> Result<VoiceBoxAudioPayload> {
         let (bytes, format) = self.download_audio(generation_id).await?;
         Ok(audio_payload(bytes, format))
     }
@@ -505,10 +548,7 @@ impl VoiceBoxClient {
     /// Status for each PL allowlisted model (including not-yet-downloaded).
     pub async fn list_pl_model_statuses(&self) -> Result<Vec<VoiceBoxPlModelStatus>> {
         let response: ModelStatusListResponse = self.get_json("/models/status").await?;
-        let progress_by_name = self
-            .active_download_progress()
-            .await
-            .unwrap_or_default();
+        let progress_by_name = self.active_download_progress().await.unwrap_or_default();
 
         let by_name: std::collections::HashMap<String, ModelStatus> = response
             .models
@@ -589,10 +629,7 @@ impl VoiceBoxClient {
     pub async fn download_model(&self, model_name: &str) -> Result<()> {
         ensure_pl_model(model_name)?;
         let _: serde_json::Value = self
-            .post_json(
-                "/models/download",
-                &ModelDownloadRequest { model_name },
-            )
+            .post_json("/models/download", &ModelDownloadRequest { model_name })
             .await?;
         Ok(())
     }
@@ -619,21 +656,6 @@ impl VoiceBoxClient {
             .context("Voice Box unload request failed")?;
         let _: serde_json::Value = self.parse_json(resp).await?;
         Ok(())
-    }
-
-    pub async fn generate_audio(
-        &self,
-        params: VoiceBoxGenerateParams<'_>,
-    ) -> Result<VoiceBoxAudio> {
-        match self
-            .generate_audio_tracked(params, |_| {}, || false)
-            .await?
-        {
-            VoiceBoxGenerateOutcome::Ready(audio) => Ok(audio),
-            VoiceBoxGenerateOutcome::Cancelled => {
-                Err(anyhow!("Voice Box generation was cancelled"))
-            }
-        }
     }
 
     /// Generate with status callbacks (poll `/history/{id}` every 1s until Voicebox finishes).
@@ -736,10 +758,7 @@ impl VoiceBoxClient {
                     return Err(anyhow!(
                         "{}",
                         humanize_voicebox_generation_error(
-                            generation
-                                .error
-                                .as_deref()
-                                .unwrap_or("unknown error")
+                            generation.error.as_deref().unwrap_or("unknown error")
                         )
                     ));
                 }
@@ -898,10 +917,7 @@ impl VoiceBoxClient {
 
 fn audio_payload(bytes: Vec<u8>, format: String) -> VoiceBoxAudioPayload {
     VoiceBoxAudioPayload {
-        bytes_base64: base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            &bytes,
-        ),
+        bytes_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
         format,
     }
 }
@@ -953,19 +969,6 @@ pub fn hub_model_id_for(model_name: &str) -> &'static str {
     }
 }
 
-pub fn engine_id(model_id: &str) -> &'static str {
-    match model_id {
-        "qwen-tts-1.7B" | "qwen-tts-0.6B" => "qwen",
-        "qwen-custom-voice-1.7B" | "qwen-custom-voice-0.6B" => "qwen_custom_voice",
-        "luxtts" => "luxtts",
-        "chatterbox-tts" => "chatterbox",
-        "chatterbox-turbo" => "chatterbox_turbo",
-        "tada-1b" | "tada-3b-ml" => "tada",
-        "kokoro" => "kokoro",
-        _ => "chatterbox",
-    }
-}
-
 /// Parse Hub `voicebox:…` model id into (engine, optional model_size for TADA).
 pub fn parse_voicebox_model(model: &str) -> Option<(String, Option<String>)> {
     let rest = model.strip_prefix("voicebox:")?.trim();
@@ -978,20 +981,16 @@ pub fn parse_voicebox_model(model: &str) -> Option<(String, Option<String>)> {
         "tada-3b-ml" | "tada-3b" => Some(("tada".into(), Some("3B".into()))),
         "tada" => Some(("tada".into(), Some("1B".into()))),
         "chatterbox_turbo" => None, // not in PL allowlist
-        other if other == "qwen"
-            || other == "qwen_custom_voice"
-            || other == "luxtts"
-            || other == "kokoro" =>
+        other
+            if other == "qwen"
+                || other == "qwen_custom_voice"
+                || other == "luxtts"
+                || other == "kokoro" =>
         {
             None
         }
         other => Some((other.to_string(), None)),
     }
-}
-
-/// Engine segment from Hub model id (legacy helper). Prefer `parse_voicebox_model`.
-pub fn engine_from_model(model: &str) -> Option<String> {
-    parse_voicebox_model(model).map(|(engine, _)| engine)
 }
 
 /// Whether engine is allowed for Hub Voice Box synthesis (PL clone).
@@ -1052,9 +1051,7 @@ fn humanize_voicebox_generation_error(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        classify_generation_status, humanize_voicebox_generation_error, GenerationPoll,
-    };
+    use super::{classify_generation_status, humanize_voicebox_generation_error, GenerationPoll};
 
     #[test]
     fn humanizes_stale_pkuseg_mei_path() {

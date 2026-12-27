@@ -25,7 +25,9 @@ const PREVIEW_WAV: &str = "preview.wav";
 const PREVIEW_MP3: &str = "preview.mp3";
 const AVATAR_PNG: &str = "avatar.png";
 
-const ALLOWED_EXTENSIONS: &[&str] = &["json", "wav", "mp3", "png", "jpg", "jpeg", "webp", "txt", "md"];
+const ALLOWED_EXTENSIONS: &[&str] = &[
+    "json", "wav", "mp3", "png", "jpg", "jpeg", "webp", "txt", "md",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoicePackCatalog {
@@ -66,7 +68,10 @@ pub fn embedded_catalog() -> Result<VoicePackCatalog> {
     serde_json::from_str(EMBEDDED_CATALOG).context("parse embedded voice pack catalog")
 }
 
-pub fn persist_imported_profile(state: &AppState, mut profile: TtsVoiceProfile) -> Result<TtsVoiceProfile> {
+pub fn persist_imported_profile(
+    state: &AppState,
+    mut profile: TtsVoiceProfile,
+) -> Result<TtsVoiceProfile> {
     profile.normalize();
     let mut settings = state.settings.read().map_err(|e| anyhow!("{e}"))?.clone();
     settings.voice_profiles.push(profile.clone());
@@ -86,7 +91,10 @@ fn apply_recommended_filter_preset(state: &AppState, preset_id: &str) -> Result<
     Ok(())
 }
 
-pub fn import_and_persist_profile(state: &AppState, archive_path: &Path) -> Result<TtsVoiceProfile> {
+pub fn import_and_persist_profile(
+    state: &AppState,
+    archive_path: &Path,
+) -> Result<TtsVoiceProfile> {
     let (manifest, profile) = import_voice_pack(archive_path)?;
     let profile = persist_imported_profile(state, profile)?;
     if let Some(filter_id) = manifest.recommended_filter_preset_id.as_deref() {
@@ -152,7 +160,9 @@ fn parse_import_url_from_arg(arg: &str) -> Option<String> {
 
 /// CLI / OS launcher: `--import-voice-pack-url=https://…` or `ttshub://import-voice-pack?url=…`
 pub fn startup_import_url_from_args() -> Option<String> {
-    std::env::args().skip(1).find_map(|a| parse_import_url_from_arg(&a))
+    std::env::args()
+        .skip(1)
+        .find_map(|a| parse_import_url_from_arg(&a))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +196,8 @@ pub struct VoicePackProfilePayload {
     pub minimax_pitch: Option<i32>,
     #[serde(default)]
     pub minimax_options: Option<crate::minimax::MinimaxSynthesisOptions>,
+    #[serde(default)]
+    pub elevenlabs_options: Option<crate::elevenlabs::ElevenLabsSynthesisOptions>,
     #[serde(default)]
     pub voicebox_options: Option<crate::voicebox::VoiceBoxGenerationOptions>,
     #[serde(default)]
@@ -232,6 +244,7 @@ impl VoicePackProfilePayload {
             minimax_vol: profile.minimax_vol,
             minimax_pitch: profile.minimax_pitch,
             minimax_options: profile.minimax_options.clone(),
+            elevenlabs_options: profile.elevenlabs_options.clone(),
             voicebox_options: profile.voicebox_options.clone(),
             multi_speaker: profile.multi_speaker,
             speakers: profile.speakers.clone(),
@@ -305,6 +318,7 @@ pub fn manifest_to_profile(manifest: &VoicePackManifest) -> TtsVoiceProfile {
         minimax_vol: p.minimax_vol,
         minimax_pitch: p.minimax_pitch,
         minimax_options: p.minimax_options.clone(),
+        elevenlabs_options: p.elevenlabs_options.clone(),
         voicebox_options: p.voicebox_options.clone(),
         multi_speaker: p.multi_speaker,
         speakers: p.speakers.clone(),
@@ -312,6 +326,8 @@ pub fn manifest_to_profile(manifest: &VoicePackManifest) -> TtsVoiceProfile {
         last_preview_at: None,
         shortcut: None,
         shortcut_enabled: false,
+        mouth_y_ratio: 0.55,
+        mouth_physics: None,
     };
     profile.normalize();
     profile
@@ -459,10 +475,13 @@ mod tests {
             minimax_vol: None,
             minimax_pitch: None,
             minimax_options: None,
+            elevenlabs_options: None,
             voicebox_options: None,
             multi_speaker: false,
             speakers: vec![],
             last_preview: Some("should not export".to_string()),
+            mouth_y_ratio: 0.55,
+            mouth_physics: None,
             last_preview_at: Some(123),
             shortcut: Some("F9".to_string()),
             shortcut_enabled: true,
@@ -541,7 +560,8 @@ mod tests {
     #[test]
     fn parse_import_url_from_arg_handles_cli_and_scheme() {
         assert_eq!(
-            parse_import_url_from_arg("--import-voice-pack-url=https://x/y.ttshub-voice").as_deref(),
+            parse_import_url_from_arg("--import-voice-pack-url=https://x/y.ttshub-voice")
+                .as_deref(),
             Some("https://x/y.ttshub-voice")
         );
         assert_eq!(

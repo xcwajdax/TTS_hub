@@ -308,11 +308,12 @@ export function getMockAppSettingsView(): AppSettingsView {
     voice_profiles: MOCK_VOICE_PROFILES,
     quick_setup_completed: true,
     ui_tutorial_completed: true,
-    enabled_providers: ["google", "minimax", "voicebox"],
+    enabled_providers: ["google", "minimax", "voicebox", "paradee", "elevenlabs"],
     minimax_enabled_languages: ["pl", "en"],
     voicebox_base_url: "http://127.0.0.1:17493",
     voicebox_server_mode: "external",
     minimax_api_key: null,
+    elevenlabs_api_key: null,
     temp_history_max: DEFAULT_TEMP_HISTORY_MAX,
     quick_history_page_size: DEFAULT_QUICK_HISTORY_PAGE_SIZE,
     timeline_view: DEFAULT_TIMELINE_VIEW,
@@ -327,9 +328,11 @@ export function getMockAppSettingsView(): AppSettingsView {
     effective_archive_path: "%APPDATA%\\TTS_hub\\archive (mock)",
     env_api_key_available: false,
     env_minimax_api_key_available: false,
+    env_elevenlabs_api_key_available: false,
     effective_voicebox_url: "http://127.0.0.1:17493",
     env_voicebox_url: "",
     effective_minimax_configured: true,
+    effective_elevenlabs_configured: false,
   };
 }
 

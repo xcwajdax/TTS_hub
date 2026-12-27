@@ -1,7 +1,7 @@
 /** Skrót README do ostatniego kroku onboardingu (nie pełny plik README). */
 export const README_ONBOARDING_MARKDOWN = `## TTS Hub — szybki start
 
-TTS Hub to **natywna aplikacja desktopowa** (Tauri 2), która zamienia tekst na mowę przez **Google Gemini TTS**, **MiniMax** lub lokalny **Voice Box**, z wygodnym UI po polsku.
+TTS Hub to **natywna aplikacja desktopowa** (Tauri 2), która zamienia tekst na mowę przez **Google Gemini TTS**, **MiniMax**, **ElevenLabs** lub lokalny **Voice Box**, z wygodnym UI po polsku.
 
 ### Podstawowy workflow
 

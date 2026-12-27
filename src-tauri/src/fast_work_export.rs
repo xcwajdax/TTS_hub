@@ -116,9 +116,8 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
         if ty.is_dir() {
             copy_dir_recursive(&from, &to)?;
         } else {
-            fs::copy(&from, &to).with_context(|| {
-                format!("copy {} → {}", from.display(), to.display())
-            })?;
+            fs::copy(&from, &to)
+                .with_context(|| format!("copy {} → {}", from.display(), to.display()))?;
         }
     }
     Ok(())

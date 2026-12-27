@@ -491,10 +491,13 @@ impl MinimaxSynthesisOptions {
     }
 
     pub fn needs_http_transport(&self) -> bool {
+        // Subtitle bytes are only delivered by the URL-mode HTTP path
+        // (`subtitle_file` field in the JSON response). Whenever the caller
+        // asks for subtitles — regardless of sentence/word/streaming flavor —
+        // force HTTP so we don't drop the sidecar.
         self.transport == MinimaxTransport::Http
             || self.output_format == MinimaxOutputFormat::Url
-            || (self.subtitle_enable
-                && self.subtitle_type == MinimaxSubtitleType::WordStreaming)
+            || self.subtitle_enable
             || self.stream
     }
 

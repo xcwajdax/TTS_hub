@@ -70,7 +70,8 @@ pub fn list_video_exports(db: &Db, limit: u32, offset: u32) -> Result<Vec<VideoE
            LIMIT ?1 OFFSET ?2"#,
     )?;
     let rows = stmt.query_map(rusqlite::params![limit, offset], map_video_export_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().context("list video exports")
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .context("list video exports")
 }
 
 pub fn get_video_export(db: &Db, id: &str) -> Result<Option<VideoExportRecord>> {
@@ -93,7 +94,10 @@ pub fn delete_video_export(db: &Db, id: &str) -> Result<Option<VideoExportRecord
         return Ok(None);
     };
     let conn = db.conn();
-    conn.execute("DELETE FROM video_exports WHERE id = ?1", rusqlite::params![id])?;
+    conn.execute(
+        "DELETE FROM video_exports WHERE id = ?1",
+        rusqlite::params![id],
+    )?;
     if Path::new(&record.file_path).is_file() {
         let _ = std::fs::remove_file(&record.file_path);
     }
@@ -122,11 +126,7 @@ fn map_video_export_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoExport
     })
 }
 
-pub fn archive_mp4_copy(
-    src: &Path,
-    archive_root: &Path,
-    export_id: &str,
-) -> Result<PathBuf> {
+pub fn archive_mp4_copy(src: &Path, archive_root: &Path, export_id: &str) -> Result<PathBuf> {
     let dir = ensure_videos_archive_dir(archive_root)?;
     let dest = dir.join(format!("{export_id}.mp4"));
     if src != dest.as_path() {

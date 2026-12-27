@@ -191,10 +191,16 @@ const PREVIEW_LINES = [
 
 function KaraokeLayerPreview({ layer }: { layer: KaraokeLayer }) {
   const mode = layer.scrollMode ?? "classic";
+  const previewStyle: React.CSSProperties = {
+    color: layer.primaryColor,
+    fontFamily: layer.fontName,
+    fontSize: `${Math.max(9, layer.fontSize * 0.35)}px`,
+    background: hexToRgba(layer.backgroundColor ?? "#000000", layer.backgroundOpacity ?? 0.55),
+  };
 
   if (mode === "line-focus") {
     return (
-      <div className="absolute inset-1 flex flex-col items-center justify-center gap-[3px] pointer-events-none text-center overflow-hidden px-1">
+      <div className="absolute inset-1 flex flex-col items-center justify-center gap-[3px] pointer-events-none text-center overflow-hidden rounded px-1" style={previewStyle}>
         {PREVIEW_LINES.map((line, i) => {
           const dist = Math.abs(i - 2);
           const opacity = dist === 0 ? 1 : dist === 1 ? 0.42 : 0.18;
@@ -202,7 +208,7 @@ function KaraokeLayerPreview({ layer }: { layer: KaraokeLayer }) {
           return (
             <span
               key={line}
-              className="text-white leading-tight"
+              className="leading-tight"
               style={{ opacity, fontSize, fontWeight: dist === 0 ? 700 : 500 }}
             >
               {line}
@@ -216,17 +222,26 @@ function KaraokeLayerPreview({ layer }: { layer: KaraokeLayer }) {
   if (mode === "smooth") {
     return (
       <div
-        className="absolute inset-1 overflow-hidden pointer-events-none text-white/85 text-justify leading-[1.15] px-1"
-        style={{ fontSize: "0.55em" }}
+        className="absolute inset-1 overflow-hidden pointer-events-none text-justify leading-[1.15] rounded px-1"
+        style={{ ...previewStyle, fontSize: `${Math.max(8, layer.fontSize * 0.25)}px` }}
       >
         {PREVIEW_LINES.join(" ")} {PREVIEW_LINES.join(" ")}
       </div>
     );
   }
 
+  const words = ["Przykładowa", "linia", "karaoke"];
   return (
-    <div className="absolute inset-2 flex items-end justify-center text-[10px] text-white/80 text-center pointer-events-none">
-      Przykładowa linia karaoke…
+    <div className="absolute inset-2 flex items-end justify-center text-center pointer-events-none">
+      <div className="w-full rounded px-2 py-1" style={previewStyle}>
+        {words.map((word, index) => (
+          <span key={word} className="mr-1 last:mr-0" style={{ color: index === 1 ? layer.highlightColor : layer.primaryColor }}>
+            {index === 1 && (layer.highlightMode ?? "smooth") === "smooth" ? (
+              <span style={{ backgroundImage: `linear-gradient(90deg, ${layer.highlightColor} 58%, ${layer.primaryColor} 58%)`, backgroundClip: "text", color: "transparent" }}>{word}</span>
+            ) : word}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }

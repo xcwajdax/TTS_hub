@@ -23,7 +23,6 @@ export default function QuickHotkeysPage({ view, update, onError, onSuccess }: P
       <QuickHotkeysPanel
         value={view.quick_hotkeys ?? defaultQuickHotkeysSettings()}
         onChange={(next) => update("quick_hotkeys", next)}
-        filterPresets={view.text_filters?.presets ?? []}
         onError={onError}
         onSuccess={onSuccess}
       />

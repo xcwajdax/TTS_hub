@@ -129,10 +129,7 @@ async fn fetch_update_check(current_version: &str) -> Result<UpdateCheckResult, 
         .map_err(|e| format!("Błąd połączenia z GitHub: {e}"))?;
 
     if !response.status().is_success() {
-        return Err(format!(
-            "GitHub API zwróciło status {}",
-            response.status()
-        ));
+        return Err(format!("GitHub API zwróciło status {}", response.status()));
     }
 
     let releases: Vec<GhRelease> = response
@@ -159,9 +156,7 @@ async fn fetch_update_check(current_version: &str) -> Result<UpdateCheckResult, 
     }
 
     let sections = parse_changelog_sections(latest_release.body.as_deref().unwrap_or_default());
-    let total_change_count = sections.whats_new.len()
-        + sections.fixed.len()
-        + sections.other.len();
+    let total_change_count = sections.whats_new.len() + sections.fixed.len() + sections.other.len();
 
     Ok(UpdateCheckResult {
         status: UpdateCheckStatus::UpdateAvailable,
@@ -214,9 +209,9 @@ fn pick_nsis_download_url(assets: &[GhAsset]) -> Option<String> {
             name.contains("x64-setup") || name.ends_with("_setup.exe")
         })
         .or_else(|| {
-            assets.iter().find(|asset| {
-                asset.name.to_ascii_lowercase().ends_with(".exe")
-            })
+            assets
+                .iter()
+                .find(|asset| asset.name.to_ascii_lowercase().ends_with(".exe"))
         })
         .map(|asset| asset.browser_download_url.clone())
 }

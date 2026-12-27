@@ -19,6 +19,19 @@ export default function SettingsHub({ onSelect, showVoiceProfiles = true }: Prop
 
   return (
     <div className="flex flex-col gap-10">
+      <div className="flex justify-center -mb-4 pointer-events-none" aria-hidden="true">
+        <video
+          autoPlay
+          loop
+          muted
+          playsInline
+          poster="/brand/logo-spin-poster.png"
+          className="h-32 w-32 object-contain"
+        >
+          <source src="/brand/logo-spin.webm" type="video/webm" />
+          <img src="/brand/logo-spin-poster.png" alt="" />
+        </video>
+      </div>
       <header className="flex flex-col gap-1.5">
         <h2 className="text-xl font-semibold">Ustawienia</h2>
         <p className="text-sm text-muted leading-relaxed max-w-2xl">

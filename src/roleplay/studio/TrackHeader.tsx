@@ -43,6 +43,14 @@ export default function TrackHeader({
         <div className="text-[11px] font-medium text-heading truncate min-w-0 flex-1" title={track.name}>
           {track.name}
         </div>
+        {track.kind === "import" ? (
+          <span
+            className="text-[9px] uppercase tracking-wide bg-accent/20 text-accent px-1 rounded shrink-0"
+            title="Ścieżka importu audio"
+          >
+            import
+          </span>
+        ) : null}
       </div>
 
       <div className="flex items-center gap-2 text-[10px] text-muted" onClick={(e) => e.stopPropagation()}>
